@@ -122,143 +122,162 @@ def _line(c, build, ref):
 
 
 def run(c, a):
-    if a.verb == "list":
-        params = {}
-        if a.part:
-            params["part"] = resolve.part(c, a.part)["pk"]
-        if a.open:
-            params["active"] = "true"
-        rows = c.list("build/", limit=a.limit, ordering="-reference", **params)
-        if a.since:
-            rows = [r for r in rows if (r.get("creation_date") or "") >= a.since]
-        emit_json(rows) if a.json else table(rows, COLS, a.wide)
-    elif a.verb == "show":
-        show(c, a)
-    elif a.verb == "set-notes":
-        b = resolve.build(c, a.ref)
-        text = validate.check_notes(b.get("notes"), a.notes)
-        if text is None:
-            print(f"no change: {b['reference']} notes already read as given")
-            return
-        print(f"current: {b.get('notes') or ''}")
-        c.write("PATCH", f"build/{b['pk']}/", {"notes": text},
-                target=f"build {b['reference']}: notes replaced",
-                record_url=f"build/{b['pk']}/")
-    elif a.verb == "create":
-        part = resolve.part(c, a.part)
-        notes = validate.check_build_create(part, a.quantity, a.target, a.notes)
-        ref = a.reference
+    VERBS[a.verb](c, a)
+
+
+def list_(c, a):
+    params = {}
+    if a.part:
+        params["part"] = resolve.part(c, a.part)["pk"]
+    if a.open:
+        params["active"] = "true"
+    rows = c.list("build/", limit=a.limit, ordering="-reference", **params)
+    if a.since:
+        rows = [r for r in rows if (r.get("creation_date") or "") >= a.since]
+    emit_json(rows) if a.json else table(rows, COLS, a.wide)
+
+
+def set_notes(c, a):
+    b = resolve.build(c, a.ref)
+    text = validate.check_notes(b.get("notes"), a.notes)
+    if text is None:
+        print(f"no change: {b['reference']} notes already read as given")
+        return
+    print(f"current: {b.get('notes') or ''}")
+    c.write("PATCH", f"build/{b['pk']}/", {"notes": text},
+            target=f"build {b['reference']}: notes replaced",
+            record_url=f"build/{b['pk']}/")
+
+
+def create(c, a):
+    part = resolve.part(c, a.part)
+    notes = validate.check_build_create(part, a.quantity, a.target, a.notes)
+    ref = a.reference
+    if not ref:
+        ref = (c.options("build/").get("actions", {}).get("POST", {})
+               .get("reference", {}).get("default"))
         if not ref:
-            ref = (c.options("build/").get("actions", {}).get("POST", {})
-                   .get("reference", {}).get("default"))
-            if not ref:
-                raise CliError("could not determine next build reference; give --reference")
-        if c.list("build/", limit=5, reference=ref):
-            raise CliError(f"build reference {ref} already exists")
-        # The server requires a responsible owner; it is the user the
-        # token belongs to, as for an order raised in the web UI.
-        payload = {"part": part["pk"], "reference": ref, "quantity": a.quantity,
-                   "title": a.title, "notes": notes,
-                   "responsible": resolve.my_owner(c)["pk"]}
-        if a.target:
-            payload["target_date"] = a.target
-        if a.project_code:
-            payload["project_code"] = int(a.project_code)
-        c.write("POST", "build/", payload,
-                target=f"new build {ref}: {a.quantity:g} x {part.get('full_name') or part.get('name')}",
-                context={"part": part})
-    elif a.verb == "issue":
-        b = resolve.build(c, a.ref)
-        validate.check_build_issue(b)
-        c.write("POST", f"build/{b['pk']}/issue/", {},
-                target=f"{_label(b)} -> Production", record_url=f"build/{b['pk']}/",
-                context={"build": b})
-    elif a.verb == "add-outputs":
-        b = resolve.build(c, a.ref)
-        part = resolve.part(c, f"pk:{b['part']}")
-        serials = validate.parse_serials(a.serials)
-        outputs = c.list("stock/", limit=500, build=b["pk"])
-        n = validate.check_build_add_outputs(b, part, serials, outputs)
-        validate.check_serials_free(
-            serials, resolve.serial_holders(c, serials, part["pk"]))
-        c.write("POST", f"build/{b['pk']}/create-output/",
-                {"quantity": n, "serial_numbers": ",".join(serials),
-                 "auto_allocate": False},
-                target=f"{_label(b)}: {n} output(s) {', '.join(serials)}",
-                record_url=f"build/{b['pk']}/",
-                context={"build": b, "serials": serials})
-    elif a.verb == "complete-outputs":
-        b = resolve.build(c, a.ref)
-        outputs = [resolve.stock(c, f"serial:{s.strip()}")
-                   for s in a.outputs.split(",") if s.strip()]
-        if len({o["pk"] for o in outputs}) != len(outputs):
-            raise CliError("an output is listed twice")
-        templates = c.list("part/test-template/", limit=200, part=b["part"])
-        results = {o["pk"]: c.list("stock/test/", limit=200, stock_item=o["pk"])
-                   for o in outputs}
-        validate.check_build_complete_outputs(b, outputs, templates, results)
-        loc = resolve.location(c, a.location)
-        validate.check_location(loc)
-        c.write("POST", f"build/{b['pk']}/complete/",
-                {"outputs": [{"output": o["pk"]} for o in outputs],
-                 "location": loc["pk"], "status_custom_key": 10,
-                 "accept_incomplete_allocation": False, "notes": ""},
-                target=f"{_label(b)}: complete {len(outputs)} output(s) "
-                       f"{', '.join(o.get('serial') for o in outputs)} into "
-                       f"{loc.get('pathstring')}, status OK",
-                record_url=f"build/{b['pk']}/")
-    elif a.verb == "finish":
-        b = resolve.build(c, a.ref)
-        incomplete = c.list("stock/", limit=500, build=b["pk"], is_building="true")
-        validate.check_build_finish(b, _lines(c, b), incomplete)
-        c.write("POST", f"build/{b['pk']}/finish/",
-                {"accept_unallocated": False, "accept_overallocated": "reject",
-                 "accept_incomplete": False},
-                target=f"{_label(b)} -> Complete; allocated stock is consumed",
-                record_url=f"build/{b['pk']}/")
-    elif a.verb == "lines":
-        b = resolve.build(c, a.ref)
-        rows = _lines(c, b)
-        if a.json:
-            return emit_json(rows)
-        print(_label(b))
-        table(rows, LINE_COLS, a.wide)
-    elif a.verb == "allocations":
-        b = resolve.build(c, a.ref)
-        rows = c.list("build/item/", limit=500, build=b["pk"], stock_detail="true",
-                      part_detail="true")
-        if a.json:
-            return emit_json(rows)
-        print(_label(b))
-        table(rows, ALLOC_COLS, a.wide)
-    elif a.verb == "allocate":
-        allocate(c, a)
-    elif a.verb == "auto-allocate":
-        b = resolve.build(c, a.ref)
-        validate.check_build_open(b)
-        payload = {"interchangeable": a.interchangeable, "substitutes": a.substitutes,
-                   "optional_items": False}
-        if a.location:
-            payload["location"] = resolve.location(c, a.location)["pk"]
-        c.write("POST", f"build/{b['pk']}/auto-allocate/", payload,
-                target=f"{_label(b)}: auto-allocate all lines",
-                record_url=f"build/line/?build={b['pk']}&limit=500")
-    elif a.verb == "unallocate":
-        b = resolve.build(c, a.ref)
-        validate.check_build_open(b)
-        line = _line(c, b, a.line)
-        payload = {"build_line": line["pk"]}
-        if a.output:
-            out = resolve.stock(c, a.output)
-            validate.check_build_output(b, out)
-            payload["output"] = out["pk"]
-        if not line.get("allocated"):
-            print(f"no change: line {line['pk']} has nothing allocated")
-            return
-        c.write("POST", f"build/{b['pk']}/unallocate/", payload,
-                target=f"{_label(b)}: remove {line['allocated']:g} allocated to line "
-                       f"{line['pk']} {(line.get('part_detail') or {}).get('name')}",
-                record_url=f"build/item/?build={b['pk']}&limit=500")
+            raise CliError("could not determine next build reference; give --reference")
+    if c.list("build/", limit=5, reference=ref):
+        raise CliError(f"build reference {ref} already exists")
+    # The server requires a responsible owner; it is the user the
+    # token belongs to, as for an order raised in the web UI.
+    payload = {"part": part["pk"], "reference": ref, "quantity": a.quantity,
+               "title": a.title, "notes": notes,
+               "responsible": resolve.my_owner(c)["pk"]}
+    if a.target:
+        payload["target_date"] = a.target
+    if a.project_code:
+        payload["project_code"] = int(a.project_code)
+    c.write("POST", "build/", payload,
+            target=f"new build {ref}: {a.quantity:g} x {part.get('full_name') or part.get('name')}",
+            context={"part": part})
+
+
+def issue(c, a):
+    b = resolve.build(c, a.ref)
+    validate.check_build_issue(b)
+    c.write("POST", f"build/{b['pk']}/issue/", {},
+            target=f"{_label(b)} -> Production", record_url=f"build/{b['pk']}/",
+            context={"build": b})
+
+
+def add_outputs(c, a):
+    b = resolve.build(c, a.ref)
+    part = resolve.part(c, f"pk:{b['part']}")
+    serials = validate.parse_serials(a.serials)
+    outputs = c.list("stock/", limit=500, build=b["pk"])
+    n = validate.check_build_add_outputs(b, part, serials, outputs)
+    validate.check_serials_free(
+        serials, resolve.serial_holders(c, serials, part["pk"]))
+    c.write("POST", f"build/{b['pk']}/create-output/",
+            {"quantity": n, "serial_numbers": ",".join(serials),
+             "auto_allocate": False},
+            target=f"{_label(b)}: {n} output(s) {', '.join(serials)}",
+            record_url=f"build/{b['pk']}/",
+            context={"build": b, "serials": serials})
+
+
+def complete_outputs(c, a):
+    b = resolve.build(c, a.ref)
+    outputs = [resolve.stock(c, f"serial:{s.strip()}")
+               for s in a.outputs.split(",") if s.strip()]
+    if len({o["pk"] for o in outputs}) != len(outputs):
+        raise CliError("an output is listed twice")
+    templates = c.list("part/test-template/", limit=200, part=b["part"])
+    results = {o["pk"]: c.list("stock/test/", limit=200, stock_item=o["pk"])
+               for o in outputs}
+    validate.check_build_complete_outputs(b, outputs, templates, results)
+    loc = resolve.location(c, a.location)
+    validate.check_location(loc)
+    c.write("POST", f"build/{b['pk']}/complete/",
+            {"outputs": [{"output": o["pk"]} for o in outputs],
+             "location": loc["pk"], "status_custom_key": 10,
+             "accept_incomplete_allocation": False, "notes": ""},
+            target=f"{_label(b)}: complete {len(outputs)} output(s) "
+                   f"{', '.join(o.get('serial') for o in outputs)} into "
+                   f"{loc.get('pathstring')}, status OK",
+            record_url=f"build/{b['pk']}/")
+
+
+def finish(c, a):
+    b = resolve.build(c, a.ref)
+    incomplete = c.list("stock/", limit=500, build=b["pk"], is_building="true")
+    validate.check_build_finish(b, _lines(c, b), incomplete)
+    c.write("POST", f"build/{b['pk']}/finish/",
+            {"accept_unallocated": False, "accept_overallocated": "reject",
+             "accept_incomplete": False},
+            target=f"{_label(b)} -> Complete; allocated stock is consumed",
+            record_url=f"build/{b['pk']}/")
+
+
+def lines(c, a):
+    b = resolve.build(c, a.ref)
+    rows = _lines(c, b)
+    if a.json:
+        return emit_json(rows)
+    print(_label(b))
+    table(rows, LINE_COLS, a.wide)
+
+
+def allocations(c, a):
+    b = resolve.build(c, a.ref)
+    rows = c.list("build/item/", limit=500, build=b["pk"], stock_detail="true",
+                  part_detail="true")
+    if a.json:
+        return emit_json(rows)
+    print(_label(b))
+    table(rows, ALLOC_COLS, a.wide)
+
+
+def auto_allocate(c, a):
+    b = resolve.build(c, a.ref)
+    validate.check_build_open(b)
+    payload = {"interchangeable": a.interchangeable, "substitutes": a.substitutes,
+               "optional_items": False}
+    if a.location:
+        payload["location"] = resolve.location(c, a.location)["pk"]
+    c.write("POST", f"build/{b['pk']}/auto-allocate/", payload,
+            target=f"{_label(b)}: auto-allocate all lines",
+            record_url=f"build/line/?build={b['pk']}&limit=500")
+
+
+def unallocate(c, a):
+    b = resolve.build(c, a.ref)
+    validate.check_build_open(b)
+    line = _line(c, b, a.line)
+    payload = {"build_line": line["pk"]}
+    if a.output:
+        out = resolve.stock(c, a.output)
+        validate.check_build_output(b, out)
+        payload["output"] = out["pk"]
+    if not line.get("allocated"):
+        print(f"no change: line {line['pk']} has nothing allocated")
+        return
+    c.write("POST", f"build/{b['pk']}/unallocate/", payload,
+            target=f"{_label(b)}: remove {line['allocated']:g} allocated to line "
+                   f"{line['pk']} {(line.get('part_detail') or {}).get('name')}",
+            record_url=f"build/item/?build={b['pk']}&limit=500")
 
 
 def show(c, a):
@@ -301,3 +320,20 @@ def allocate(c, a):
                                      if output else ""))
     c.write("POST", f"build/{b['pk']}/allocate/", {"items": [entry]},
             target=target, record_url=f"build/line/{line['pk']}/")
+
+
+VERBS = {
+    "list": list_,
+    "show": show,
+    "set-notes": set_notes,
+    "create": create,
+    "issue": issue,
+    "add-outputs": add_outputs,
+    "complete-outputs": complete_outputs,
+    "finish": finish,
+    "lines": lines,
+    "allocations": allocations,
+    "allocate": allocate,
+    "auto-allocate": auto_allocate,
+    "unallocate": unallocate,
+}

@@ -89,158 +89,202 @@ COLS = [("pk", "pk", 6), ("IPN", "IPN", 14), ("name", "name", 32),
 
 
 def run(c, a):
-    if a.verb == "show":
-        obj = resolve.part(c, a.ref)
-        if a.json:
-            return emit_json(obj)
-        kv(obj, [("pk", "pk"), ("IPN", "IPN"), ("name", "name"),
-                 ("revision", "revision"), ("revision of", "revision_of"),
-                 ("description", "description"), ("category", "category_name"),
-                 ("active", "active"), ("trackable", "trackable"),
-                 ("testable", "testable"), ("assembly", "assembly"),
-                 ("default location", "default_location"),
-                 ("in stock", "total_in_stock"), ("stock items", "stock_item_count"),
-                 ("created", "creation_date")])
-    elif a.verb == "list":
-        params = {}
-        if a.category:
-            params["category"] = a.category
-        if a.active:
-            params["active"] = "true"
-        if a.inactive:
-            params["active"] = "false"
-        if a.search:
-            params["search"] = a.search
-        if a.since:
-            # newest first so the date cut-off is never beyond the page cap
-            rows = c.list("part/", limit=1000, ordering="-creation_date", **params)
-            rows = [r for r in rows if (r.get("creation_date") or "") >= a.since]
-        else:
-            rows = c.list("part/", limit=a.limit, ordering="IPN", **params)
-        emit_json(rows) if a.json else table(rows, COLS, a.wide)
-    elif a.verb == "create":
-        like = resolve.part(c, a.like)
-        # the server's name filter is not exact, so match client-side
-        same = [r for r in c.list("part/", limit=100, search=a.name.strip())
-                if (r.get("name") or "").lower() == a.name.strip().lower()]
-        payload = validate.check_part_create(a.name, a.description, like, same,
-                                             testable=a.testable)
-        c.write("POST", "part/", payload,
-                target=f"new part {payload['name']!r} in category "
-                       f"{like.get('category_name')}, flags as {like.get('name')}"
-                       + (", testable" if a.testable else ""))
-    elif a.verb == "bom":
-        p = resolve.part(c, a.ref)
-        rows = c.list("bom/", limit=a.limit, part=p["pk"], sub_part_detail="true")
-        if a.json:
-            return emit_json(rows)
-        for r in rows:
-            r["sub_name"] = (r.get("sub_part_detail") or {}).get("name")
-            r["sub_units"] = (r.get("sub_part_detail") or {}).get("units")
-        print(f"part {p['pk']} {p.get('name')} rev {p.get('revision')}")
-        table(rows, [("pk", "pk", 6), ("part", "sub_part", 6), ("name", "sub_name", 32),
-                     ("qty", "quantity"), ("units", "sub_units"),
-                     ("note", "note", 40)], a.wide)
-    elif a.verb == "bom-add":
-        p = resolve.part(c, a.ref)
-        sub = resolve.part(c, a.part)
-        existing = c.list("bom/", limit=500, part=p["pk"])
-        payload = validate.check_bom_add(p, sub, a.quantity, a.note, existing)
-        c.write("POST", "bom/", payload,
-                target=f"BOM of {p['pk']} {p.get('name')}: {a.quantity:g} "
-                       f"{sub.get('units') or 'off'} of {sub.get('name')}")
-    elif a.verb == "templates":
-        p = resolve.part(c, a.ref)
-        rows = c.list("part/test-template/", limit=a.limit, part=p["pk"],
-                      ordering="test_name")
-        if a.json:
-            return emit_json(rows)
-        print(f"part {p['pk']} {p.get('IPN')} {p.get('name')} rev {p.get('revision')}")
-        table(rows, [("pk", "pk", 6), ("key", "key", 36), ("name", "test_name", 40),
-                     ("enabled", "enabled"), ("required", "required"),
-                     ("value", "requires_value"), ("attach", "requires_attachment"),
-                     ("choices", "choices", 20), ("results", "results")], a.wide)
-    elif a.verb == "params":
-        p = resolve.part(c, a.ref)
-        # InvenTree 1.x holds parameters in one generic table keyed by model.
-        rows = c.list("parameter/", limit=200, model_type="part.part",
-                      model_id=p["pk"], template_detail="true")
-        for r in rows:
-            r["name"] = (r.get("template_detail") or {}).get("name")
-        emit_json(rows) if a.json else table(
-            rows, [("pk", "pk", 6), ("template", "template"), ("name", "name", 30),
-                   ("value", "data", 60)], a.wide)
-    elif a.verb == "set-description":
-        p = resolve.part(c, a.ref)
-        text = validate.check_part_description(p, a.description)
-        if text is None:
-            print(f"no change: part {p['pk']} description already reads as given")
-            return
-        print(f"current: {p.get('description') or ''}")
-        c.write("PATCH", f"part/{p['pk']}/", {"description": text},
-                target=f"part {p['pk']} {p.get('name')}: description replaced",
-                record_url=f"part/{p['pk']}/")
-    elif a.verb == "set-ipn":
-        p = resolve.part(c, a.ref)
-        holders = c.list("part/", limit=50, IPN=a.ipn.strip())
-        ipn = validate.check_part_ipn(p, a.ipn, holders)
-        if ipn is None:
-            print(f"no change: part {p['pk']} IPN is already {a.ipn.strip()!r}")
-            return
-        c.write("PATCH", f"part/{p['pk']}/", {"IPN": ipn},
-                target=f"part {p['pk']} {p.get('name')}: IPN '' -> {ipn!r}",
-                record_url=f"part/{p['pk']}/")
-    elif a.verb == "param-set":
-        p = resolve.part(c, a.ref)
-        templates = c.list("parameter/template/", limit=500)
-        existing = c.list("parameter/", limit=200, model_type="part.part",
-                          model_id=p["pk"])
-        method, tpl, current = validate.check_param_set(a.name, a.value, templates,
-                                                        existing)
-        value = a.value.strip()
-        if not method:
-            print(f"no change: {a.name} already reads {value!r}")
-            return
-        target = (f"part {p['pk']} {p.get('name')}: {a.name} "
-                  f"{(current or {}).get('data')!r} -> {value!r}")
-        if method == "POST":
-            c.write("POST", "parameter/", {"model_type": "part.part", "model_id": p["pk"],
-                                           "template": tpl["pk"], "data": value},
-                    target=target, context={"part": p})
-        else:
-            c.write("PATCH", f"parameter/{current['pk']}/", {"data": value},
-                    target=target, record_url=f"parameter/{current['pk']}/",
-                    context={"part": p})
-    elif a.verb == "set-testable":
-        p = resolve.part(c, a.ref)
-        if not validate.check_set_testable(p):
-            print(f"no change: part {p['pk']} {p.get('name')} is already testable")
-            return
-        c.write("PATCH", f"part/{p['pk']}/", {"testable": True},
-                target=f"part {p['pk']} {p.get('name')}: testable no -> yes",
-                record_url=f"part/{p['pk']}/")
-    elif a.verb == "template-add":
-        p = resolve.part(c, a.ref)
-        existing = c.list("part/test-template/", limit=200, part=p["pk"])
-        payload = validate.check_template_add(p, a.name, a.description,
-                                              _flag_values(a), a.choices, existing)
-        c.write("POST", "part/test-template/", payload,
-                target=f"part {p['pk']} {p.get('IPN') or ''} {p.get('name')}: "
-                       f"new template {a.name.strip()!r}")
-    elif a.verb == "template-set":
-        p = resolve.part(c, a.ref)
-        tpl = resolve.template(c, p["pk"], a.template)
-        changes = validate.check_template_set(tpl, a.description, _flag_values(a),
-                                              a.choices)
-        if not changes:
-            print(f"no change: template {tpl['pk']} {tpl['test_name']!r} already "
-                  "has these values")
-            return
-        for k, v in changes.items():
-            print(f"{k}: {tpl.get(k)!r} -> {v!r}")
-        if tpl.get("results"):
-            print(f"note: {tpl['results']} existing result(s) are unaffected")
-        c.write("PATCH", f"part/test-template/{tpl['pk']}/", changes,
-                target=f"part {p['pk']} {p.get('name')}: template {tpl['pk']} "
-                       f"{tpl['test_name']!r}",
-                record_url=f"part/test-template/{tpl['pk']}/")
+    VERBS[a.verb](c, a)
+
+
+def show(c, a):
+    obj = resolve.part(c, a.ref)
+    if a.json:
+        return emit_json(obj)
+    kv(obj, [("pk", "pk"), ("IPN", "IPN"), ("name", "name"),
+             ("revision", "revision"), ("revision of", "revision_of"),
+             ("description", "description"), ("category", "category_name"),
+             ("active", "active"), ("trackable", "trackable"),
+             ("testable", "testable"), ("assembly", "assembly"),
+             ("default location", "default_location"),
+             ("in stock", "total_in_stock"), ("stock items", "stock_item_count"),
+             ("created", "creation_date")])
+
+
+def list_(c, a):
+    params = {}
+    if a.category:
+        params["category"] = a.category
+    if a.active:
+        params["active"] = "true"
+    if a.inactive:
+        params["active"] = "false"
+    if a.search:
+        params["search"] = a.search
+    if a.since:
+        # newest first so the date cut-off is never beyond the page cap
+        rows = c.list("part/", limit=1000, ordering="-creation_date", **params)
+        rows = [r for r in rows if (r.get("creation_date") or "") >= a.since]
+    else:
+        rows = c.list("part/", limit=a.limit, ordering="IPN", **params)
+    emit_json(rows) if a.json else table(rows, COLS, a.wide)
+
+
+def create(c, a):
+    like = resolve.part(c, a.like)
+    # the server's name filter is not exact, so match client-side
+    same = [r for r in c.list("part/", limit=100, search=a.name.strip())
+            if (r.get("name") or "").lower() == a.name.strip().lower()]
+    payload = validate.check_part_create(a.name, a.description, like, same,
+                                         testable=a.testable)
+    c.write("POST", "part/", payload,
+            target=f"new part {payload['name']!r} in category "
+                   f"{like.get('category_name')}, flags as {like.get('name')}"
+                   + (", testable" if a.testable else ""))
+
+
+def bom(c, a):
+    p = resolve.part(c, a.ref)
+    rows = c.list("bom/", limit=a.limit, part=p["pk"], sub_part_detail="true")
+    if a.json:
+        return emit_json(rows)
+    for r in rows:
+        r["sub_name"] = (r.get("sub_part_detail") or {}).get("name")
+        r["sub_units"] = (r.get("sub_part_detail") or {}).get("units")
+    print(f"part {p['pk']} {p.get('name')} rev {p.get('revision')}")
+    table(rows, [("pk", "pk", 6), ("part", "sub_part", 6), ("name", "sub_name", 32),
+                 ("qty", "quantity"), ("units", "sub_units"),
+                 ("note", "note", 40)], a.wide)
+
+
+def bom_add(c, a):
+    p = resolve.part(c, a.ref)
+    sub = resolve.part(c, a.part)
+    existing = c.list("bom/", limit=500, part=p["pk"])
+    payload = validate.check_bom_add(p, sub, a.quantity, a.note, existing)
+    c.write("POST", "bom/", payload,
+            target=f"BOM of {p['pk']} {p.get('name')}: {a.quantity:g} "
+                   f"{sub.get('units') or 'off'} of {sub.get('name')}")
+
+
+def templates(c, a):
+    p = resolve.part(c, a.ref)
+    rows = c.list("part/test-template/", limit=a.limit, part=p["pk"],
+                  ordering="test_name")
+    if a.json:
+        return emit_json(rows)
+    print(f"part {p['pk']} {p.get('IPN')} {p.get('name')} rev {p.get('revision')}")
+    table(rows, [("pk", "pk", 6), ("key", "key", 36), ("name", "test_name", 40),
+                 ("enabled", "enabled"), ("required", "required"),
+                 ("value", "requires_value"), ("attach", "requires_attachment"),
+                 ("choices", "choices", 20), ("results", "results")], a.wide)
+
+
+def params(c, a):
+    p = resolve.part(c, a.ref)
+    # InvenTree 1.x holds parameters in one generic table keyed by model.
+    rows = c.list("parameter/", limit=200, model_type="part.part",
+                  model_id=p["pk"], template_detail="true")
+    for r in rows:
+        r["name"] = (r.get("template_detail") or {}).get("name")
+    emit_json(rows) if a.json else table(
+        rows, [("pk", "pk", 6), ("template", "template"), ("name", "name", 30),
+               ("value", "data", 60)], a.wide)
+
+
+def set_description(c, a):
+    p = resolve.part(c, a.ref)
+    text = validate.check_part_description(p, a.description)
+    if text is None:
+        print(f"no change: part {p['pk']} description already reads as given")
+        return
+    print(f"current: {p.get('description') or ''}")
+    c.write("PATCH", f"part/{p['pk']}/", {"description": text},
+            target=f"part {p['pk']} {p.get('name')}: description replaced",
+            record_url=f"part/{p['pk']}/")
+
+
+def set_ipn(c, a):
+    p = resolve.part(c, a.ref)
+    holders = c.list("part/", limit=50, IPN=a.ipn.strip())
+    ipn = validate.check_part_ipn(p, a.ipn, holders)
+    if ipn is None:
+        print(f"no change: part {p['pk']} IPN is already {a.ipn.strip()!r}")
+        return
+    c.write("PATCH", f"part/{p['pk']}/", {"IPN": ipn},
+            target=f"part {p['pk']} {p.get('name')}: IPN '' -> {ipn!r}",
+            record_url=f"part/{p['pk']}/")
+
+
+def param_set(c, a):
+    p = resolve.part(c, a.ref)
+    templates = c.list("parameter/template/", limit=500)
+    existing = c.list("parameter/", limit=200, model_type="part.part",
+                      model_id=p["pk"])
+    method, tpl, current = validate.check_param_set(a.name, a.value, templates,
+                                                    existing)
+    value = a.value.strip()
+    if not method:
+        print(f"no change: {a.name} already reads {value!r}")
+        return
+    target = (f"part {p['pk']} {p.get('name')}: {a.name} "
+              f"{(current or {}).get('data')!r} -> {value!r}")
+    if method == "POST":
+        c.write("POST", "parameter/", {"model_type": "part.part", "model_id": p["pk"],
+                                       "template": tpl["pk"], "data": value},
+                target=target, context={"part": p})
+    else:
+        c.write("PATCH", f"parameter/{current['pk']}/", {"data": value},
+                target=target, record_url=f"parameter/{current['pk']}/",
+                context={"part": p})
+
+
+def set_testable(c, a):
+    p = resolve.part(c, a.ref)
+    if not validate.check_set_testable(p):
+        print(f"no change: part {p['pk']} {p.get('name')} is already testable")
+        return
+    c.write("PATCH", f"part/{p['pk']}/", {"testable": True},
+            target=f"part {p['pk']} {p.get('name')}: testable no -> yes",
+            record_url=f"part/{p['pk']}/")
+
+
+def template_add(c, a):
+    p = resolve.part(c, a.ref)
+    existing = c.list("part/test-template/", limit=200, part=p["pk"])
+    payload = validate.check_template_add(p, a.name, a.description,
+                                          _flag_values(a), a.choices, existing)
+    c.write("POST", "part/test-template/", payload,
+            target=f"part {p['pk']} {p.get('IPN') or ''} {p.get('name')}: "
+                   f"new template {a.name.strip()!r}")
+
+
+def template_set(c, a):
+    p = resolve.part(c, a.ref)
+    tpl = resolve.template(c, p["pk"], a.template)
+    changes = validate.check_template_set(tpl, a.description, _flag_values(a),
+                                          a.choices)
+    if not changes:
+        print(f"no change: template {tpl['pk']} {tpl['test_name']!r} already "
+              "has these values")
+        return
+    for k, v in changes.items():
+        print(f"{k}: {tpl.get(k)!r} -> {v!r}")
+    if tpl.get("results"):
+        print(f"note: {tpl['results']} existing result(s) are unaffected")
+    c.write("PATCH", f"part/test-template/{tpl['pk']}/", changes,
+            target=f"part {p['pk']} {p.get('name')}: template {tpl['pk']} "
+                   f"{tpl['test_name']!r}",
+            record_url=f"part/test-template/{tpl['pk']}/")
+
+
+VERBS = {
+    "show": show,
+    "list": list_,
+    "create": create,
+    "bom": bom,
+    "bom-add": bom_add,
+    "templates": templates,
+    "params": params,
+    "set-description": set_description,
+    "set-ipn": set_ipn,
+    "param-set": param_set,
+    "set-testable": set_testable,
+    "template-add": template_add,
+    "template-set": template_set,
+}

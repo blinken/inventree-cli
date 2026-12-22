@@ -119,240 +119,265 @@ def _label(po):
 
 
 def run(c, a):
-    if a.verb == "list":
-        params = {}
-        if a.supplier:
-            params["supplier"] = resolve.company(c, a.supplier)["pk"]
-        rows = c.list("order/po/", limit=a.limit, ordering="-reference", **params)
-        if a.open:
-            rows = [r for r in rows if r.get("status") in validate.PO_OPEN]
-        if a.no_target_date:
-            rows = [r for r in rows if not r.get("target_date")]
-        if a.late:
-            rows = [r for r in rows if _late(r)]
-        if a.since:
-            rows = [r for r in rows if (r.get("creation_date") or "") >= a.since]
-        emit_json(rows) if a.json else table(rows, COLS, a.wide)
-    elif a.verb == "show":
-        po = resolve.po(c, a.ref)
-        lines, extra = _lines(c, po)
-        if a.json:
-            return emit_json({**po, "lines": lines, "extra_lines": extra})
-        kv(po, [("pk", "pk"), ("reference", "reference"),
-                ("supplier", lambda r: f"{r.get('supplier')} {r.get('supplier_name')}"),
-                ("supplier ref", "supplier_reference"), ("status", "status_text"),
-                ("created", "creation_date"), ("issued", "issue_date"),
-                ("target", "target_date"), ("complete", "complete_date"),
-                ("currency", "order_currency"), ("total", "total_price"),
-                ("project", "project_code_label"), ("description", "description")])
-        print("lines:")
-        table(lines, LINE_COLS, a.wide)
-        atts = c.list("attachment/", limit=100, model_type="purchaseorder",
-                      model_id=po["pk"])
-        if atts:
-            print(f"attachments ({len(atts)}):")
-            for at in atts:
-                print(f"  {at.get('pk')}  {at.get('filename')}  {at.get('comment') or ''}")
-        if extra:
-            print("extra lines:")
-            table(extra, [("pk", "pk", 6), ("reference", "reference", 40),
-                          ("qty", "quantity"), ("price", "price"),
-                          ("currency", "price_currency")], a.wide)
-    elif a.verb == "create":
-        sup = resolve.company(c, a.supplier)
-        validate.check_po_create(sup, a.target)
-        ref = a.reference
-        if not ref:
-            opts = c.options("order/po/")
-            ref = (opts.get("actions", {}).get("POST", {}).get("reference", {})
-                   .get("default"))
-            if not ref:
-                raise CliError("could not determine next PO reference; give --reference")
-        if c.list("order/po/", limit=5, reference=ref):
-            raise CliError(f"PO reference {ref} already exists")
-        payload = {"supplier": sup["pk"], "reference": ref,
-                   "target_date": a.target, "description": a.description,
-                   "supplier_reference": a.supplier_reference,
-                   "responsible": resolve.responsible(c, a.responsible)["pk"]}
-        if not a.target:
-            del payload["target_date"]
-        if a.currency:
-            payload["order_currency"] = a.currency
-        if a.project_code:
-            payload["project_code"] = int(a.project_code)
-        c.write("POST", "order/po/", payload,
-                target=f"new PO {ref} for {sup['name']} (pk {sup['pk']})",
-                context={"supplier": sup})
-    elif a.verb == "add-line":
-        po = resolve.po(c, a.ref)
-        sp = resolve.supplier_part(c, a.supplier_part, supplier_pk=po["supplier"])
-        validate.check_po_add_line(po, sp, a.quantity)
-        if a.price < 0:
-            raise CliError("price must not be negative")
-        payload = {"order": po["pk"], "part": sp["pk"], "quantity": a.quantity,
-                   "purchase_price": a.price,
-                   "purchase_price_currency": a.currency or c.config.currency,
-                   "notes": a.notes}
-        if not payload["purchase_price_currency"]:
-            del payload["purchase_price_currency"]
-        c.write("POST", "order/po-line/", payload,
-                target=f"{_label(po)}: line {sp.get('SKU')} x {a.quantity:g}",
-                record_url=f"order/po/{po['pk']}/")
-    elif a.verb == "add-extra":
-        po = resolve.po(c, a.ref)
-        validate.check_po_add_line(po, None, a.quantity)
-        if a.price < 0:
-            raise CliError("price must not be negative")
-        payload = {"order": po["pk"], "reference": a.reference,
-                   "quantity": a.quantity, "price": a.price,
-                   "price_currency": a.currency or c.config.currency}
-        if not payload["price_currency"]:
-            del payload["price_currency"]
-        c.write("POST", "order/po-extra-line/", payload,
-                target=f"{_label(po)}: extra line {a.reference!r}",
-                record_url=f"order/po/{po['pk']}/")
-    elif a.verb == "set":
-        po = resolve.po(c, a.ref)
-        owner = (resolve.group_owner(c, a.responsible)["pk"]
-                 if a.responsible else None)
-        address = None
-        if a.address is not None:
-            address = c.get_or_none(f"company/address/{a.address}/")
-            if address is None:
-                raise CliError(f"no company address with pk {a.address}")
-        payload = validate.check_po_set(po, a.description, a.supplier_reference,
-                                        a.currency, owner, address)
-        if payload is None:
-            return print(f"{_label(po)}: unchanged")
-        for key in payload:
-            print(f"current: {key} = {po.get(key)!r}")
-        c.write("PATCH", f"order/po/{po['pk']}/", payload, target=_label(po),
-                record_url=f"order/po/{po['pk']}/")
-    elif a.verb == "set-line":
-        po = resolve.po(c, a.ref)
-        line = _line(c, po, a.line)
-        payload = validate.check_po_set_line(po, line, a.price, a.currency, a.notes)
-        if payload is None:
-            return print(f"{_label(po)}: line {line['pk']} unchanged")
-        for key in payload:
-            print(f"current: {key} = {line.get(key)!r}")
-        # The server refuses a line PATCH that omits the order or the
-        # supplier part, so the line's own values are sent back unchanged.
-        payload = {"order": po["pk"], "part": line["part"], **payload}
-        c.write("PATCH", f"order/po-line/{line['pk']}/", payload,
-                target=f"{_label(po)}: line {line['pk']} {line.get('sku')}",
-                record_url=f"order/po-line/{line['pk']}/")
-    elif a.verb == "issue":
-        po = resolve.po(c, a.ref)
-        lines, extra = _lines(c, po)
-        validate.check_po_issue(po, lines, extra)
-        c.write("POST", f"order/po/{po['pk']}/issue/", {},
-                target=f"{_label(po)} -> Placed",
-                record_url=f"order/po/{po['pk']}/", context={"po": po})
-    elif a.verb == "pdf":
-        # The server renders the order on its report template and keeps a
-        # copy attached to the order, which is why this is a write.
-        po = resolve.po(c, a.ref)
-        templates = c.list("report/template/", limit=200, model_type="purchaseorder")
-        tpl = validate.pick_label_template(templates, a.template, "report")
+    VERBS[a.verb](c, a)
 
-        def attached():
-            return {x["pk"] for x in c.list("attachment/", limit=200,
-                                            model_type="purchaseorder",
-                                            model_id=po["pk"])}
-        before = attached()
-        resp = c.write("POST", "report/print/",
-                       {"template": tpl["pk"], "items": [po["pk"]]},
-                       target=f"{_label(po)}: PDF on template {tpl['name']!r}")
-        if resp is None:
-            return
-        for _ in range(30):
-            if resp.get("complete") or resp.get("output"):
-                break
-            time.sleep(1)
-            resp = c.get(f"data-output/{resp['pk']}/")
-        if not resp.get("output"):
-            raise CliError(f"report output {resp.get('pk')} has no file: "
-                           f"{resp.get('errors') or 'not complete after 30 s'}")
-        out = Path(a.output or f"PurchaseOrder-{po['reference']}.pdf")
-        c.download(resp["output"], out)
-        print(f"wrote {out}")
-        # The copy on the order is the point-in-time snapshot of what was
-        # issued. The template normally attaches it; where it has not,
-        # the saved file is attached so the snapshot always exists.
-        new = attached() - before
-        if new:
-            print(f"attached to {po['reference']} by the server: attachment "
-                  f"{', '.join(str(p) for p in sorted(new))}")
-        else:
-            stamp = time.strftime("%Y-%m-%d")
-            with out.open("rb") as fo:
-                c.write("POST", "attachment/",
-                        {"model_type": "purchaseorder", "model_id": po["pk"],
-                         "comment": f"Order as rendered {stamp}"},
-                        target=_label(po),
-                        files={"attachment": (f"PurchaseOrder-{po['reference']}_{stamp}.pdf", fo)})
-    elif a.verb == "complete":
-        po = resolve.po(c, a.ref)
-        lines, _ = _lines(c, po)
-        validate.check_po_complete(po, lines)
-        c.write("POST", f"order/po/{po['pk']}/complete/",
-                {"accept_incomplete": False},
-                target=f"{_label(po)} -> Complete",
-                record_url=f"order/po/{po['pk']}/")
-    elif a.verb == "attach":
-        po = resolve.po(c, a.ref)
-        path = Path(a.file)
-        name = a.upload_name or path.name
-        existing = c.list("attachment/", limit=200, model_type="purchaseorder",
-                          model_id=po["pk"])
-        size = path.stat().st_size if path.exists() else 0
-        if not validate.check_attachment(path.exists(), size, name,
-                                         [e.get("filename") for e in existing]):
-            print(f"skip: {name} already attached to {po['reference']}")
-            return
-        payload = {"model_type": "purchaseorder", "model_id": po["pk"],
-                   "comment": a.comment}
-        if not c.apply:
-            c.write("POST", "attachment/", payload, target=_label(po),
-                    files={"attachment": (name, None)})
-            return
-        with path.open("rb") as fo:
-            c.write("POST", "attachment/", payload, target=_label(po),
-                    files={"attachment": (name, fo)})
-    elif a.verb == "receive":
-        po = resolve.po(c, a.ref)
-        line = _line(c, po, a.line)
-        sp = c.get(f"company/part/{line['part']}/")
-        part = c.get(f"part/{sp['part']}/")
-        loc = resolve.location(c, a.location)
-        validate.check_location(loc)
-        status = validate.stock_status_code(a.status)
-        serials = validate.parse_serials(a.serials) if a.serials else None
-        validate.check_po_receive(po, line, part, a.quantity, serials)
-        code = validate.batch_text(a.batch, a.lot)
-        pack = float(sp.get("pack_quantity_native") or 1)
-        # The receive action is the one the web UI uses: it creates the
-        # stock item and raises the line's received quantity together.
-        item = {"line_item": line["pk"], "quantity": a.quantity,
-                "location": loc["pk"], "batch_code": code, "status": status}
-        if serials:
-            if pack != 1:
-                raise CliError("serialised receipt needs a supplier part with "
-                               "a pack quantity of 1")
-            validate.check_serials_free(
-                serials, resolve.serial_holders(c, serials, part["pk"]))
-            item["serial_numbers"] = ",".join(serials)
-        payload = {"location": loc["pk"], "items": [item]}
-        c.write("POST", f"order/po/{po['pk']}/receive/", payload,
-                target=(f"{_label(po)}: line {line['pk']} {line.get('sku')}, "
-                        f"{a.quantity:g} of {float(line.get('quantity') or 0):g} "
-                        f"({a.quantity * pack:g} pieces of {part.get('name')}), "
-                        + (f"serials {','.join(serials)}, " if serials else "")
-                        + f"batch {code!r}, status {a.status.strip().lower()}, "
-                        f"to {loc.get('pathstring') or loc.get('name')}"),
-                record_url=f"order/po-line/{line['pk']}/",
-                context={"po": po, "line": line, "part": part, "serials": serials})
+
+def list_(c, a):
+    params = {}
+    if a.supplier:
+        params["supplier"] = resolve.company(c, a.supplier)["pk"]
+    rows = c.list("order/po/", limit=a.limit, ordering="-reference", **params)
+    if a.open:
+        rows = [r for r in rows if r.get("status") in validate.PO_OPEN]
+    if a.no_target_date:
+        rows = [r for r in rows if not r.get("target_date")]
+    if a.late:
+        rows = [r for r in rows if _late(r)]
+    if a.since:
+        rows = [r for r in rows if (r.get("creation_date") or "") >= a.since]
+    emit_json(rows) if a.json else table(rows, COLS, a.wide)
+
+
+def show(c, a):
+    po = resolve.po(c, a.ref)
+    lines, extra = _lines(c, po)
+    if a.json:
+        return emit_json({**po, "lines": lines, "extra_lines": extra})
+    kv(po, [("pk", "pk"), ("reference", "reference"),
+            ("supplier", lambda r: f"{r.get('supplier')} {r.get('supplier_name')}"),
+            ("supplier ref", "supplier_reference"), ("status", "status_text"),
+            ("created", "creation_date"), ("issued", "issue_date"),
+            ("target", "target_date"), ("complete", "complete_date"),
+            ("currency", "order_currency"), ("total", "total_price"),
+            ("project", "project_code_label"), ("description", "description")])
+    print("lines:")
+    table(lines, LINE_COLS, a.wide)
+    atts = c.list("attachment/", limit=100, model_type="purchaseorder",
+                  model_id=po["pk"])
+    if atts:
+        print(f"attachments ({len(atts)}):")
+        for at in atts:
+            print(f"  {at.get('pk')}  {at.get('filename')}  {at.get('comment') or ''}")
+    if extra:
+        print("extra lines:")
+        table(extra, [("pk", "pk", 6), ("reference", "reference", 40),
+                      ("qty", "quantity"), ("price", "price"),
+                      ("currency", "price_currency")], a.wide)
+
+
+def create(c, a):
+    sup = resolve.company(c, a.supplier)
+    validate.check_po_create(sup, a.target)
+    ref = a.reference
+    if not ref:
+        opts = c.options("order/po/")
+        ref = (opts.get("actions", {}).get("POST", {}).get("reference", {})
+               .get("default"))
+        if not ref:
+            raise CliError("could not determine next PO reference; give --reference")
+    if c.list("order/po/", limit=5, reference=ref):
+        raise CliError(f"PO reference {ref} already exists")
+    payload = {"supplier": sup["pk"], "reference": ref,
+               "target_date": a.target, "description": a.description,
+               "supplier_reference": a.supplier_reference,
+               "responsible": resolve.responsible(c, a.responsible)["pk"]}
+    if not a.target:
+        del payload["target_date"]
+    if a.currency:
+        payload["order_currency"] = a.currency
+    if a.project_code:
+        payload["project_code"] = int(a.project_code)
+    c.write("POST", "order/po/", payload,
+            target=f"new PO {ref} for {sup['name']} (pk {sup['pk']})",
+            context={"supplier": sup})
+
+
+def add_line(c, a):
+    po = resolve.po(c, a.ref)
+    sp = resolve.supplier_part(c, a.supplier_part, supplier_pk=po["supplier"])
+    validate.check_po_add_line(po, sp, a.quantity)
+    if a.price < 0:
+        raise CliError("price must not be negative")
+    payload = {"order": po["pk"], "part": sp["pk"], "quantity": a.quantity,
+               "purchase_price": a.price,
+               "purchase_price_currency": a.currency or c.config.currency,
+               "notes": a.notes}
+    if not payload["purchase_price_currency"]:
+        del payload["purchase_price_currency"]
+    c.write("POST", "order/po-line/", payload,
+            target=f"{_label(po)}: line {sp.get('SKU')} x {a.quantity:g}",
+            record_url=f"order/po/{po['pk']}/")
+
+
+def add_extra(c, a):
+    po = resolve.po(c, a.ref)
+    validate.check_po_add_line(po, None, a.quantity)
+    if a.price < 0:
+        raise CliError("price must not be negative")
+    payload = {"order": po["pk"], "reference": a.reference,
+               "quantity": a.quantity, "price": a.price,
+               "price_currency": a.currency or c.config.currency}
+    if not payload["price_currency"]:
+        del payload["price_currency"]
+    c.write("POST", "order/po-extra-line/", payload,
+            target=f"{_label(po)}: extra line {a.reference!r}",
+            record_url=f"order/po/{po['pk']}/")
+
+
+def set_(c, a):
+    po = resolve.po(c, a.ref)
+    owner = (resolve.group_owner(c, a.responsible)["pk"]
+             if a.responsible else None)
+    address = None
+    if a.address is not None:
+        address = c.get_or_none(f"company/address/{a.address}/")
+        if address is None:
+            raise CliError(f"no company address with pk {a.address}")
+    payload = validate.check_po_set(po, a.description, a.supplier_reference,
+                                    a.currency, owner, address)
+    if payload is None:
+        return print(f"{_label(po)}: unchanged")
+    for key in payload:
+        print(f"current: {key} = {po.get(key)!r}")
+    c.write("PATCH", f"order/po/{po['pk']}/", payload, target=_label(po),
+            record_url=f"order/po/{po['pk']}/")
+
+
+def set_line(c, a):
+    po = resolve.po(c, a.ref)
+    line = _line(c, po, a.line)
+    payload = validate.check_po_set_line(po, line, a.price, a.currency, a.notes)
+    if payload is None:
+        return print(f"{_label(po)}: line {line['pk']} unchanged")
+    for key in payload:
+        print(f"current: {key} = {line.get(key)!r}")
+    # The server refuses a line PATCH that omits the order or the
+    # supplier part, so the line's own values are sent back unchanged.
+    payload = {"order": po["pk"], "part": line["part"], **payload}
+    c.write("PATCH", f"order/po-line/{line['pk']}/", payload,
+            target=f"{_label(po)}: line {line['pk']} {line.get('sku')}",
+            record_url=f"order/po-line/{line['pk']}/")
+
+
+def issue(c, a):
+    po = resolve.po(c, a.ref)
+    lines, extra = _lines(c, po)
+    validate.check_po_issue(po, lines, extra)
+    c.write("POST", f"order/po/{po['pk']}/issue/", {},
+            target=f"{_label(po)} -> Placed",
+            record_url=f"order/po/{po['pk']}/", context={"po": po})
+
+
+def pdf(c, a):
+    # The server renders the order on its report template and keeps a
+    # copy attached to the order, which is why this is a write.
+    po = resolve.po(c, a.ref)
+    templates = c.list("report/template/", limit=200, model_type="purchaseorder")
+    tpl = validate.pick_label_template(templates, a.template, "report")
+
+    def attached():
+        return {x["pk"] for x in c.list("attachment/", limit=200,
+                                        model_type="purchaseorder",
+                                        model_id=po["pk"])}
+    before = attached()
+    resp = c.write("POST", "report/print/",
+                   {"template": tpl["pk"], "items": [po["pk"]]},
+                   target=f"{_label(po)}: PDF on template {tpl['name']!r}")
+    if resp is None:
+        return
+    for _ in range(30):
+        if resp.get("complete") or resp.get("output"):
+            break
+        time.sleep(1)
+        resp = c.get(f"data-output/{resp['pk']}/")
+    if not resp.get("output"):
+        raise CliError(f"report output {resp.get('pk')} has no file: "
+                       f"{resp.get('errors') or 'not complete after 30 s'}")
+    out = Path(a.output or f"PurchaseOrder-{po['reference']}.pdf")
+    c.download(resp["output"], out)
+    print(f"wrote {out}")
+    # The copy on the order is the point-in-time snapshot of what was
+    # issued. The template normally attaches it; where it has not,
+    # the saved file is attached so the snapshot always exists.
+    new = attached() - before
+    if new:
+        print(f"attached to {po['reference']} by the server: attachment "
+              f"{', '.join(str(p) for p in sorted(new))}")
+    else:
+        stamp = time.strftime("%Y-%m-%d")
+        with out.open("rb") as fo:
+            c.write("POST", "attachment/",
+                    {"model_type": "purchaseorder", "model_id": po["pk"],
+                     "comment": f"Order as rendered {stamp}"},
+                    target=_label(po),
+                    files={"attachment": (f"PurchaseOrder-{po['reference']}_{stamp}.pdf", fo)})
+
+
+def complete(c, a):
+    po = resolve.po(c, a.ref)
+    lines, _ = _lines(c, po)
+    validate.check_po_complete(po, lines)
+    c.write("POST", f"order/po/{po['pk']}/complete/",
+            {"accept_incomplete": False},
+            target=f"{_label(po)} -> Complete",
+            record_url=f"order/po/{po['pk']}/")
+
+
+def attach(c, a):
+    po = resolve.po(c, a.ref)
+    path = Path(a.file)
+    name = a.upload_name or path.name
+    existing = c.list("attachment/", limit=200, model_type="purchaseorder",
+                      model_id=po["pk"])
+    size = path.stat().st_size if path.exists() else 0
+    if not validate.check_attachment(path.exists(), size, name,
+                                     [e.get("filename") for e in existing]):
+        print(f"skip: {name} already attached to {po['reference']}")
+        return
+    payload = {"model_type": "purchaseorder", "model_id": po["pk"],
+               "comment": a.comment}
+    if not c.apply:
+        c.write("POST", "attachment/", payload, target=_label(po),
+                files={"attachment": (name, None)})
+        return
+    with path.open("rb") as fo:
+        c.write("POST", "attachment/", payload, target=_label(po),
+                files={"attachment": (name, fo)})
+
+
+def receive(c, a):
+    po = resolve.po(c, a.ref)
+    line = _line(c, po, a.line)
+    sp = c.get(f"company/part/{line['part']}/")
+    part = c.get(f"part/{sp['part']}/")
+    loc = resolve.location(c, a.location)
+    validate.check_location(loc)
+    status = validate.stock_status_code(a.status)
+    serials = validate.parse_serials(a.serials) if a.serials else None
+    validate.check_po_receive(po, line, part, a.quantity, serials)
+    code = validate.batch_text(a.batch, a.lot)
+    pack = float(sp.get("pack_quantity_native") or 1)
+    # The receive action is the one the web UI uses: it creates the
+    # stock item and raises the line's received quantity together.
+    item = {"line_item": line["pk"], "quantity": a.quantity,
+            "location": loc["pk"], "batch_code": code, "status": status}
+    if serials:
+        if pack != 1:
+            raise CliError("serialised receipt needs a supplier part with "
+                           "a pack quantity of 1")
+        validate.check_serials_free(
+            serials, resolve.serial_holders(c, serials, part["pk"]))
+        item["serial_numbers"] = ",".join(serials)
+    payload = {"location": loc["pk"], "items": [item]}
+    c.write("POST", f"order/po/{po['pk']}/receive/", payload,
+            target=(f"{_label(po)}: line {line['pk']} {line.get('sku')}, "
+                    f"{a.quantity:g} of {float(line.get('quantity') or 0):g} "
+                    f"({a.quantity * pack:g} pieces of {part.get('name')}), "
+                    + (f"serials {','.join(serials)}, " if serials else "")
+                    + f"batch {code!r}, status {a.status.strip().lower()}, "
+                    f"to {loc.get('pathstring') or loc.get('name')}"),
+            record_url=f"order/po-line/{line['pk']}/",
+            context={"po": po, "line": line, "part": part, "serials": serials})
 
 
 def _late(r):
@@ -364,3 +389,19 @@ def _late(r):
     if r.get("status") in validate.PO_OPEN:
         return bool(r.get("overdue"))
     return False
+
+
+VERBS = {
+    "list": list_,
+    "show": show,
+    "create": create,
+    "add-line": add_line,
+    "add-extra": add_extra,
+    "set": set_,
+    "set-line": set_line,
+    "issue": issue,
+    "pdf": pdf,
+    "complete": complete,
+    "attach": attach,
+    "receive": receive,
+}

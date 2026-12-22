@@ -136,201 +136,242 @@ def _line(c, so, ref):
 
 
 def run(c, a):
-    if a.verb == "list":
-        params = {"customer_detail": "true"}
-        if a.customer:
-            params["customer"] = resolve.company(c, a.customer)["pk"]
-        if a.open:
-            params["outstanding"] = "true"
-        rows = c.list("order/so/", limit=a.limit, ordering="-reference", **params)
-        for r in rows:
-            r["customer_name"] = (r.get("customer_detail") or {}).get("name")
-        emit_json(rows) if a.json else table(rows, COLS, a.wide)
-    elif a.verb == "set":
-        so = resolve.so(c, a.ref)
-        payload = validate.check_so_set(so, a.description, a.target,
-                                        a.customer_reference)
-        if not payload:
-            print(f"no change: {so['reference']} already reads as given")
-            return
-        for k in payload:
-            print(f"{k}: {so.get(k)!r} -> {payload[k]!r}")
-        c.write("PATCH", f"order/so/{so['pk']}/", payload,
-                target=f"SO {so['reference']}: " + ", ".join(payload),
-                record_url=f"order/so/{so['pk']}/")
-    elif a.verb == "create":
-        cust = resolve.company(c, a.customer)
-        validate.check_so_create(cust, a.target)
-        ref = a.reference or (c.options("order/so/").get("actions", {}).get("POST", {})
-                              .get("reference", {}).get("default"))
-        if not ref:
-            raise CliError("could not determine next SO reference; give --reference")
-        if c.list("order/so/", limit=5, reference=ref):
-            raise CliError(f"SO reference {ref} already exists")
-        payload = {"customer": cust["pk"], "reference": ref, "target_date": a.target,
-                   "description": a.description.strip(),
-                   "customer_reference": a.customer_reference.strip(),
-                   "responsible": resolve.responsible(c, a.responsible)["pk"]}
-        if not a.target:
-            del payload["target_date"]
-        if a.project_code:
-            codes = c.list("project-code/", limit=200)
-            hits = [p for p in codes if str(p.get("pk")) == a.project_code
-                    or p.get("code") == a.project_code]
-            if len(hits) != 1:
-                raise CliError(f"project code {a.project_code!r} matches {len(hits)} codes")
-            payload["project_code"] = hits[0]["pk"]
-        c.write("POST", "order/so/", payload,
-                target=f"new SO {ref} for {cust['name']} (pk {cust['pk']})",
-                context={"customer": cust})
-    elif a.verb == "add-line":
-        so = resolve.so(c, a.ref)
-        part = resolve.part(c, a.part)
-        validate.check_so_add_line(so, part, a.quantity)
-        payload = {"order": so["pk"], "part": part["pk"], "quantity": a.quantity}
-        if a.price is not None:
-            if a.price < 0:
-                raise CliError("price must not be negative")
-            payload["sale_price"] = a.price
-            if a.currency or c.config.currency:
-                payload["sale_price_currency"] = a.currency or c.config.currency
-        c.write("POST", "order/so-line/", payload,
-                target=f"SO {so['reference']}: line {part.get('name')} x {a.quantity:g}",
-                record_url=f"order/so/{so['pk']}/")
-    elif a.verb == "issue":
-        so = resolve.so(c, a.ref)
-        validate.check_so_issue(so, c.list("order/so-line/", limit=200, order=so["pk"]))
-        c.write("POST", f"order/so/{so['pk']}/issue/", {},
-                target=f"SO {so['reference']} -> In Progress", record_url=f"order/so/{so['pk']}/")
-    elif a.verb == "allocate":
-        so = resolve.so(c, a.ref)
-        line = _line(c, so, a.line)
-        sh = _shipment(c, so, a.shipment)
-        items = [resolve.stock(c, f"serial:{s.strip()}") for s in a.serials.split(",") if s.strip()]
-        if len({i["pk"] for i in items}) != len(items):
-            raise CliError("a serial is listed twice")
-        accepted = _accepted(a)
-        validate.check_so_allocate(so, line, sh, items, accepted)
-        if accepted is not None:
-            print(f"concession: {a.concession.strip()}; stock in status "
-                  f"{a.accept_status.strip().lower()} is allocated as if OK")
-        c.write("POST", f"order/so/{so['pk']}/allocate/",
-                {"items": [{"line_item": line["pk"], "stock_item": i["pk"], "quantity": 1}
-                           for i in items], "shipment": sh["pk"]},
-                target=f"SO {so['reference']}: allocate {', '.join(i.get('serial') for i in items)} "
-                       f"to line {line['pk']}, shipment {sh['reference']}",
-                record_url=f"order/so-line/{line['pk']}/",
-                context={"so": so, "line": line, "shipment": sh, "items": items})
-    elif a.verb == "shipment-set":
-        so = resolve.so(c, a.ref)
-        sh = _shipment(c, so, a.shipment)
-        payload = validate.check_shipment_set(so, sh, a.tracking, a.delivery_date)
-        if not payload:
-            print(f"no change: shipment {sh['reference']} already reads as given")
-            return
-        for k in payload:
-            print(f"{k}: {sh.get(k)!r} -> {payload[k]!r}")
-        c.write("PATCH", f"order/so/shipment/{sh['pk']}/", payload,
-                target=f"SO {so['reference']} shipment {sh['reference']}: " + ", ".join(payload),
-                record_url=f"order/so/shipment/{sh['pk']}/")
-    elif a.verb == "shipment-check":
-        so = resolve.so(c, a.ref)
-        sh = _shipment(c, so, a.shipment)
-        me = c.get("user/me/")
-        payload = validate.check_shipment_check(so, sh, me, a.uncheck)
-        if not payload:
-            print(f"no change: shipment {sh['reference']} is already "
-                  f"{'unchecked' if a.uncheck else 'checked'}")
-            return
-        allocs = _allocations(c, sh)
-        print(f"shipment {sh['reference']} holds {len(allocs)} allocated item(s): "
-              f"{validate.summarise_allocations(allocs)}")
-        print(f"state: {validate.shipment_state(sh)} -> "
-              f"{'pending' if a.uncheck else 'checked'}")
-        c.write("PATCH", f"order/so/shipment/{sh['pk']}/", payload,
-                target=f"SO {so['reference']} shipment {sh['reference']}: "
-                       f"{'withdraw check' if a.uncheck else 'checked by ' + str(me.get('username'))}",
-                record_url=f"order/so/shipment/{sh['pk']}/")
-    elif a.verb == "shipment-ship":
-        so = resolve.so(c, a.ref)
-        sh = _shipment(c, so, a.shipment)
-        accepted = _accepted(a)
-        allocs = _allocations(c, sh)
-        payload = validate.check_shipment_ship(
-            so, sh, allocs, a.date, a.tracking, a.no_tracking, a.delivery_date, accepted)
-        serials = ", ".join(str(x.get("serial") or (x.get("item_detail") or {}).get("serial"))
-                            for x in allocs)
-        print(f"sending {len(allocs)} item(s): {validate.summarise_allocations(allocs)}")
-        print(f"serials: {serials}")
-        if accepted is not None:
-            print(f"concession: {a.concession.strip()}; "
-                  f"{a.accept_status.strip().lower()} stock is sent as if OK")
-        print("warning: this moves the stock to the customer and this tool cannot undo it")
-        resp = c.write("POST", f"order/so/shipment/{sh['pk']}/ship/", payload,
-                       target=f"SO {so['reference']} shipment {sh['reference']}: send "
-                              f"{len(allocs)} item(s) on {payload['shipment_date']}",
-                       record_url=f"order/so/shipment/{sh['pk']}/",
-                       context={"so": so, "shipment": sh, "allocations": allocs})
-        if resp is not None:
-            done = _wait_sent(c, sh["pk"])
-            if done:
-                print(f"sent: shipment {sh['reference']} shipped {done.get('shipment_date')}, "
-                      f"tracking {done.get('tracking_number') or '-'}")
-            else:
-                print(f"warning: shipment {sh['reference']} shows no shipment date yet; the "
-                      "server finishes it in the background. Check `so show` before going on",
-                      file=sys.stderr)
-    elif a.verb == "complete":
-        so = resolve.so(c, a.ref)
-        lines = c.list("order/so-line/", limit=200, order=so["pk"], part_detail="true")
-        ships = c.list("order/so/shipment/", limit=50, order=so["pk"])
-        payload = validate.check_so_complete(so, lines, ships)
-        so_pk = so["pk"]
-        resp = c.write("POST", f"order/so/{so_pk}/complete/", payload,
-                       target=f"SO {so['reference']}: complete {len(lines)} line(s), "
-                              f"{len(ships)} shipment(s) sent",
-                       record_url=f"order/so/{so['pk']}/")
-        if resp is not None:
-            print(f"status: {c.get(f'order/so/{so_pk}/').get('status_text')}")
-    elif a.verb == "shipment-notes":
-        so = resolve.so(c, a.ref)
-        ships = [s for s in c.list("order/so/shipment/", limit=50, order=so["pk"])
-                 if str(s.get("reference")) == a.shipment.strip()]
-        if len(ships) != 1:
-            raise CliError(f"{so['reference']} has {len(ships)} shipment(s) with "
-                           f"reference {a.shipment!r}")
-        sh = ships[0]
-        text = validate.check_shipment_notes(so, sh, a.notes)
-        if text is None:
-            print("no change: the shipment notes already read as given")
-            return
-        print(f"current: {sh.get('notes') or ''}")
-        c.write("PATCH", f"order/so/shipment/{sh['pk']}/", {"notes": text},
-                target=f"SO {so['reference']} shipment {sh['reference']}: notes",
-                record_url=f"order/so/shipment/{sh['pk']}/")
-    elif a.verb == "show":
-        so = resolve.so(c, a.ref)
-        lines = c.list("order/so-line/", limit=200, order=so["pk"], part_detail="true")
-        ships = c.list("order/so/shipment/", limit=50, order=so["pk"])
-        if a.json:
-            return emit_json({**so, "lines": lines, "shipments": ships})
-        cust = c.get_or_none(f"company/{so['customer']}/") or {}
-        kv(so, [("pk", "pk"), ("reference", "reference"),
-                ("customer", lambda r: f"{r.get('customer')} {cust.get('name')}"),
-                ("customer ref", "customer_reference"), ("status", "status_text"),
-                ("created", "creation_date"), ("target", "target_date"),
-                ("shipped", "shipment_date"), ("project", "project_code_label"),
-                ("description", "description")])
-        print("lines:")
-        table(lines, [("pk", "pk", 6), ("part", lambda r: (r.get("part_detail") or {}).get("name"), 30),
-                      ("IPN", lambda r: (r.get("part_detail") or {}).get("IPN"), 14),
-                      ("qty", "quantity"), ("shipped", "shipped"),
-                      ("allocated", "allocated"), ("price", "sale_price"),
-                      ("target", "target_date")], a.wide)
-        print("shipments:")
-        table(ships, [("pk", "pk", 6), ("ref", "reference", 10),
-                      ("state", validate.shipment_state), ("items", "allocated_items"),
-                      ("checked by", lambda r: (r.get("checked_by_detail") or {}).get("username")),
-                      ("shipped", "shipment_date"), ("delivered", "delivery_date"),
-                      ("tracking", "tracking_number", 30),
-                      ("invoice", "invoice_number", 20)], a.wide)
+    VERBS[a.verb](c, a)
+
+
+def list_(c, a):
+    params = {"customer_detail": "true"}
+    if a.customer:
+        params["customer"] = resolve.company(c, a.customer)["pk"]
+    if a.open:
+        params["outstanding"] = "true"
+    rows = c.list("order/so/", limit=a.limit, ordering="-reference", **params)
+    for r in rows:
+        r["customer_name"] = (r.get("customer_detail") or {}).get("name")
+    emit_json(rows) if a.json else table(rows, COLS, a.wide)
+
+
+def set_(c, a):
+    so = resolve.so(c, a.ref)
+    payload = validate.check_so_set(so, a.description, a.target,
+                                    a.customer_reference)
+    if not payload:
+        print(f"no change: {so['reference']} already reads as given")
+        return
+    for k in payload:
+        print(f"{k}: {so.get(k)!r} -> {payload[k]!r}")
+    c.write("PATCH", f"order/so/{so['pk']}/", payload,
+            target=f"SO {so['reference']}: " + ", ".join(payload),
+            record_url=f"order/so/{so['pk']}/")
+
+
+def create(c, a):
+    cust = resolve.company(c, a.customer)
+    validate.check_so_create(cust, a.target)
+    ref = a.reference or (c.options("order/so/").get("actions", {}).get("POST", {})
+                          .get("reference", {}).get("default"))
+    if not ref:
+        raise CliError("could not determine next SO reference; give --reference")
+    if c.list("order/so/", limit=5, reference=ref):
+        raise CliError(f"SO reference {ref} already exists")
+    payload = {"customer": cust["pk"], "reference": ref, "target_date": a.target,
+               "description": a.description.strip(),
+               "customer_reference": a.customer_reference.strip(),
+               "responsible": resolve.responsible(c, a.responsible)["pk"]}
+    if not a.target:
+        del payload["target_date"]
+    if a.project_code:
+        codes = c.list("project-code/", limit=200)
+        hits = [p for p in codes if str(p.get("pk")) == a.project_code
+                or p.get("code") == a.project_code]
+        if len(hits) != 1:
+            raise CliError(f"project code {a.project_code!r} matches {len(hits)} codes")
+        payload["project_code"] = hits[0]["pk"]
+    c.write("POST", "order/so/", payload,
+            target=f"new SO {ref} for {cust['name']} (pk {cust['pk']})",
+            context={"customer": cust})
+
+
+def add_line(c, a):
+    so = resolve.so(c, a.ref)
+    part = resolve.part(c, a.part)
+    validate.check_so_add_line(so, part, a.quantity)
+    payload = {"order": so["pk"], "part": part["pk"], "quantity": a.quantity}
+    if a.price is not None:
+        if a.price < 0:
+            raise CliError("price must not be negative")
+        payload["sale_price"] = a.price
+        if a.currency or c.config.currency:
+            payload["sale_price_currency"] = a.currency or c.config.currency
+    c.write("POST", "order/so-line/", payload,
+            target=f"SO {so['reference']}: line {part.get('name')} x {a.quantity:g}",
+            record_url=f"order/so/{so['pk']}/")
+
+
+def issue(c, a):
+    so = resolve.so(c, a.ref)
+    validate.check_so_issue(so, c.list("order/so-line/", limit=200, order=so["pk"]))
+    c.write("POST", f"order/so/{so['pk']}/issue/", {},
+            target=f"SO {so['reference']} -> In Progress", record_url=f"order/so/{so['pk']}/")
+
+
+def allocate(c, a):
+    so = resolve.so(c, a.ref)
+    line = _line(c, so, a.line)
+    sh = _shipment(c, so, a.shipment)
+    items = [resolve.stock(c, f"serial:{s.strip()}") for s in a.serials.split(",") if s.strip()]
+    if len({i["pk"] for i in items}) != len(items):
+        raise CliError("a serial is listed twice")
+    accepted = _accepted(a)
+    validate.check_so_allocate(so, line, sh, items, accepted)
+    if accepted is not None:
+        print(f"concession: {a.concession.strip()}; stock in status "
+              f"{a.accept_status.strip().lower()} is allocated as if OK")
+    c.write("POST", f"order/so/{so['pk']}/allocate/",
+            {"items": [{"line_item": line["pk"], "stock_item": i["pk"], "quantity": 1}
+                       for i in items], "shipment": sh["pk"]},
+            target=f"SO {so['reference']}: allocate {', '.join(i.get('serial') for i in items)} "
+                   f"to line {line['pk']}, shipment {sh['reference']}",
+            record_url=f"order/so-line/{line['pk']}/",
+            context={"so": so, "line": line, "shipment": sh, "items": items})
+
+
+def shipment_set(c, a):
+    so = resolve.so(c, a.ref)
+    sh = _shipment(c, so, a.shipment)
+    payload = validate.check_shipment_set(so, sh, a.tracking, a.delivery_date)
+    if not payload:
+        print(f"no change: shipment {sh['reference']} already reads as given")
+        return
+    for k in payload:
+        print(f"{k}: {sh.get(k)!r} -> {payload[k]!r}")
+    c.write("PATCH", f"order/so/shipment/{sh['pk']}/", payload,
+            target=f"SO {so['reference']} shipment {sh['reference']}: " + ", ".join(payload),
+            record_url=f"order/so/shipment/{sh['pk']}/")
+
+
+def shipment_check(c, a):
+    so = resolve.so(c, a.ref)
+    sh = _shipment(c, so, a.shipment)
+    me = c.get("user/me/")
+    payload = validate.check_shipment_check(so, sh, me, a.uncheck)
+    if not payload:
+        print(f"no change: shipment {sh['reference']} is already "
+              f"{'unchecked' if a.uncheck else 'checked'}")
+        return
+    allocs = _allocations(c, sh)
+    print(f"shipment {sh['reference']} holds {len(allocs)} allocated item(s): "
+          f"{validate.summarise_allocations(allocs)}")
+    print(f"state: {validate.shipment_state(sh)} -> "
+          f"{'pending' if a.uncheck else 'checked'}")
+    c.write("PATCH", f"order/so/shipment/{sh['pk']}/", payload,
+            target=f"SO {so['reference']} shipment {sh['reference']}: "
+                   f"{'withdraw check' if a.uncheck else 'checked by ' + str(me.get('username'))}",
+            record_url=f"order/so/shipment/{sh['pk']}/")
+
+
+def shipment_ship(c, a):
+    so = resolve.so(c, a.ref)
+    sh = _shipment(c, so, a.shipment)
+    accepted = _accepted(a)
+    allocs = _allocations(c, sh)
+    payload = validate.check_shipment_ship(
+        so, sh, allocs, a.date, a.tracking, a.no_tracking, a.delivery_date, accepted)
+    serials = ", ".join(str(x.get("serial") or (x.get("item_detail") or {}).get("serial"))
+                        for x in allocs)
+    print(f"sending {len(allocs)} item(s): {validate.summarise_allocations(allocs)}")
+    print(f"serials: {serials}")
+    if accepted is not None:
+        print(f"concession: {a.concession.strip()}; "
+              f"{a.accept_status.strip().lower()} stock is sent as if OK")
+    print("warning: this moves the stock to the customer and this tool cannot undo it")
+    resp = c.write("POST", f"order/so/shipment/{sh['pk']}/ship/", payload,
+                   target=f"SO {so['reference']} shipment {sh['reference']}: send "
+                          f"{len(allocs)} item(s) on {payload['shipment_date']}",
+                   record_url=f"order/so/shipment/{sh['pk']}/",
+                   context={"so": so, "shipment": sh, "allocations": allocs})
+    if resp is not None:
+        done = _wait_sent(c, sh["pk"])
+        if done:
+            print(f"sent: shipment {sh['reference']} shipped {done.get('shipment_date')}, "
+                  f"tracking {done.get('tracking_number') or '-'}")
+        else:
+            print(f"warning: shipment {sh['reference']} shows no shipment date yet; the "
+                  "server finishes it in the background. Check `so show` before going on",
+                  file=sys.stderr)
+
+
+def complete(c, a):
+    so = resolve.so(c, a.ref)
+    lines = c.list("order/so-line/", limit=200, order=so["pk"], part_detail="true")
+    ships = c.list("order/so/shipment/", limit=50, order=so["pk"])
+    payload = validate.check_so_complete(so, lines, ships)
+    so_pk = so["pk"]
+    resp = c.write("POST", f"order/so/{so_pk}/complete/", payload,
+                   target=f"SO {so['reference']}: complete {len(lines)} line(s), "
+                          f"{len(ships)} shipment(s) sent",
+                   record_url=f"order/so/{so['pk']}/")
+    if resp is not None:
+        print(f"status: {c.get(f'order/so/{so_pk}/').get('status_text')}")
+
+
+def shipment_notes(c, a):
+    so = resolve.so(c, a.ref)
+    ships = [s for s in c.list("order/so/shipment/", limit=50, order=so["pk"])
+             if str(s.get("reference")) == a.shipment.strip()]
+    if len(ships) != 1:
+        raise CliError(f"{so['reference']} has {len(ships)} shipment(s) with "
+                       f"reference {a.shipment!r}")
+    sh = ships[0]
+    text = validate.check_shipment_notes(so, sh, a.notes)
+    if text is None:
+        print("no change: the shipment notes already read as given")
+        return
+    print(f"current: {sh.get('notes') or ''}")
+    c.write("PATCH", f"order/so/shipment/{sh['pk']}/", {"notes": text},
+            target=f"SO {so['reference']} shipment {sh['reference']}: notes",
+            record_url=f"order/so/shipment/{sh['pk']}/")
+
+
+def show(c, a):
+    so = resolve.so(c, a.ref)
+    lines = c.list("order/so-line/", limit=200, order=so["pk"], part_detail="true")
+    ships = c.list("order/so/shipment/", limit=50, order=so["pk"])
+    if a.json:
+        return emit_json({**so, "lines": lines, "shipments": ships})
+    cust = c.get_or_none(f"company/{so['customer']}/") or {}
+    kv(so, [("pk", "pk"), ("reference", "reference"),
+            ("customer", lambda r: f"{r.get('customer')} {cust.get('name')}"),
+            ("customer ref", "customer_reference"), ("status", "status_text"),
+            ("created", "creation_date"), ("target", "target_date"),
+            ("shipped", "shipment_date"), ("project", "project_code_label"),
+            ("description", "description")])
+    print("lines:")
+    table(lines, [("pk", "pk", 6), ("part", lambda r: (r.get("part_detail") or {}).get("name"), 30),
+                  ("IPN", lambda r: (r.get("part_detail") or {}).get("IPN"), 14),
+                  ("qty", "quantity"), ("shipped", "shipped"),
+                  ("allocated", "allocated"), ("price", "sale_price"),
+                  ("target", "target_date")], a.wide)
+    print("shipments:")
+    table(ships, [("pk", "pk", 6), ("ref", "reference", 10),
+                  ("state", validate.shipment_state), ("items", "allocated_items"),
+                  ("checked by", lambda r: (r.get("checked_by_detail") or {}).get("username")),
+                  ("shipped", "shipment_date"), ("delivered", "delivery_date"),
+                  ("tracking", "tracking_number", 30),
+                  ("invoice", "invoice_number", 20)], a.wide)
+
+
+VERBS = {
+    "list": list_,
+    "set": set_,
+    "create": create,
+    "add-line": add_line,
+    "issue": issue,
+    "allocate": allocate,
+    "shipment-set": shipment_set,
+    "shipment-check": shipment_check,
+    "shipment-ship": shipment_ship,
+    "complete": complete,
+    "shipment-notes": shipment_notes,
+    "show": show,
+}

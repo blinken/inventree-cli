@@ -96,87 +96,105 @@ def list_(c, a, cols=COLS):
 
 
 def run(c, a):
-    if a.verb == "show":
-        show(c, a)
-    elif a.verb == "list":
-        list_(c, a)
-    elif a.verb == "parts":
-        co = resolve.company(c, a.ref)
-        rows = c.list("company/part/", limit=a.limit, supplier=co["pk"],
-                      part_detail="true")
-        if a.json:
-            return emit_json(rows)
-        print(f"company {co['pk']} {co['name']}")
-        table(rows, [("pk", "pk", 6), ("SKU", "SKU", 24), ("MPN", "MPN", 24),
-                     ("part", "part"), ("IPN", lambda r: (r.get("part_detail") or {}).get("IPN"), 14),
-                     ("name", lambda r: (r.get("part_detail") or {}).get("name"), 30),
-                     ("active", "active"), ("pack", "pack_quantity")], a.wide)
-    elif a.verb == "part-add":
-        co = resolve.company(c, a.ref)
-        part = resolve.part(c, a.part)
-        existing = c.list("company/part/", limit=200, supplier=co["pk"])
-        sku = validate.check_supplier_part_add(co, part, a.sku, existing, a.maker)
-        label = f"{co['name']} supplies {part['name']} as {sku!r}"
-        payload = {"part": part["pk"], "supplier": co["pk"], "SKU": sku}
-        if a.pack:
-            payload["pack_quantity"] = validate.check_pack_quantity(a.pack)
-        if a.maker:
-            # Two records where the supplier also makes the part: the
-            # company as manufacturer, then as supplier of that part.
-            made = [m for m in c.list("company/part/manufacturer/", limit=50,
-                                      part=part["pk"], manufacturer=co["pk"])
-                    if m.get("MPN") == sku]
-            if made:
-                payload["manufacturer_part"] = made[0]["pk"]
+    VERBS[a.verb](c, a)
+
+
+def parts(c, a):
+    co = resolve.company(c, a.ref)
+    rows = c.list("company/part/", limit=a.limit, supplier=co["pk"],
+                  part_detail="true")
+    if a.json:
+        return emit_json(rows)
+    print(f"company {co['pk']} {co['name']}")
+    table(rows, [("pk", "pk", 6), ("SKU", "SKU", 24), ("MPN", "MPN", 24),
+                 ("part", "part"), ("IPN", lambda r: (r.get("part_detail") or {}).get("IPN"), 14),
+                 ("name", lambda r: (r.get("part_detail") or {}).get("name"), 30),
+                 ("active", "active"), ("pack", "pack_quantity")], a.wide)
+
+
+def part_add(c, a):
+    co = resolve.company(c, a.ref)
+    part = resolve.part(c, a.part)
+    existing = c.list("company/part/", limit=200, supplier=co["pk"])
+    sku = validate.check_supplier_part_add(co, part, a.sku, existing, a.maker)
+    label = f"{co['name']} supplies {part['name']} as {sku!r}"
+    payload = {"part": part["pk"], "supplier": co["pk"], "SKU": sku}
+    if a.pack:
+        payload["pack_quantity"] = validate.check_pack_quantity(a.pack)
+    if a.maker:
+        # Two records where the supplier also makes the part: the
+        # company as manufacturer, then as supplier of that part.
+        made = [m for m in c.list("company/part/manufacturer/", limit=50,
+                                  part=part["pk"], manufacturer=co["pk"])
+                if m.get("MPN") == sku]
+        if made:
+            payload["manufacturer_part"] = made[0]["pk"]
+        else:
+            resp = c.write("POST", "company/part/manufacturer/",
+                           {"part": part["pk"], "manufacturer": co["pk"], "MPN": sku},
+                           target=f"{label}: manufacturer part")
+            if resp is None:
+                print("then the supplier part, linked to the manufacturer part created above:")
             else:
-                resp = c.write("POST", "company/part/manufacturer/",
-                               {"part": part["pk"], "manufacturer": co["pk"], "MPN": sku},
-                               target=f"{label}: manufacturer part")
-                if resp is None:
-                    print("then the supplier part, linked to the manufacturer part created above:")
-                else:
-                    payload["manufacturer_part"] = resp["pk"]
-        c.write("POST", "company/part/", payload, target=f"{label}: supplier part")
-    elif a.verb == "attach":
-        co = resolve.company(c, a.ref)
-        path = Path(a.file)
-        name = a.upload_name or path.name
-        existing = c.list("attachment/", limit=200, model_type="company",
-                          model_id=co["pk"])
-        size = path.stat().st_size if path.exists() else 0
-        if not validate.check_attachment(path.exists(), size, name,
-                                         [e.get("filename") for e in existing]):
-            print(f"skip: {name} already attached to {co['name']}")
-            return
-        payload = {"model_type": "company", "model_id": co["pk"],
-                   "comment": a.comment}
-        target = f"company {co['pk']} {co['name']}"
-        if not c.apply:
-            c.write("POST", "attachment/", payload, target=target,
-                    files={"attachment": (name, None)})
-            return
-        with path.open("rb") as fo:
-            c.write("POST", "attachment/", payload, target=target,
-                    files={"attachment": (name, fo)})
-    elif a.verb == "address-add":
-        co = resolve.company(c, a.ref)
-        existing = c.list("company/address/", limit=50, company=co["pk"])
-        title = validate.check_address_add(co, existing, a.title, a.line1,
-                                           a.postcode, a.city, a.primary)
-        c.write("POST", "company/address/",
-                {"company": co["pk"], "title": title, "primary": a.primary,
-                 "line1": a.line1.strip(), "line2": a.line2.strip(),
-                 "postal_code": a.postcode.strip(), "postal_city": a.city.strip(),
-                 "province": a.province.strip(),
-                 "country": (a.country or c.config.country or "").strip()},
-                target=f"company {co['pk']} {co['name']}: address {title!r}")
-    elif a.verb == "create":
-        existing = c.list("company/", limit=100, search=a.name.strip())
-        name = validate.check_company_create(a.name, existing)
-        payload = {"name": name, "is_supplier": True, "is_customer": False,
-                   "is_manufacturer": False,
-                   "currency": a.currency or c.config.currency,
-                   "website": a.website, "email": a.email}
-        if not payload["currency"]:
-            del payload["currency"]
-        c.write("POST", "company/", payload, target=f"new supplier {name!r}")
+                payload["manufacturer_part"] = resp["pk"]
+    c.write("POST", "company/part/", payload, target=f"{label}: supplier part")
+
+
+def attach(c, a):
+    co = resolve.company(c, a.ref)
+    path = Path(a.file)
+    name = a.upload_name or path.name
+    existing = c.list("attachment/", limit=200, model_type="company",
+                      model_id=co["pk"])
+    size = path.stat().st_size if path.exists() else 0
+    if not validate.check_attachment(path.exists(), size, name,
+                                     [e.get("filename") for e in existing]):
+        print(f"skip: {name} already attached to {co['name']}")
+        return
+    payload = {"model_type": "company", "model_id": co["pk"],
+               "comment": a.comment}
+    target = f"company {co['pk']} {co['name']}"
+    if not c.apply:
+        c.write("POST", "attachment/", payload, target=target,
+                files={"attachment": (name, None)})
+        return
+    with path.open("rb") as fo:
+        c.write("POST", "attachment/", payload, target=target,
+                files={"attachment": (name, fo)})
+
+
+def address_add(c, a):
+    co = resolve.company(c, a.ref)
+    existing = c.list("company/address/", limit=50, company=co["pk"])
+    title = validate.check_address_add(co, existing, a.title, a.line1,
+                                       a.postcode, a.city, a.primary)
+    c.write("POST", "company/address/",
+            {"company": co["pk"], "title": title, "primary": a.primary,
+             "line1": a.line1.strip(), "line2": a.line2.strip(),
+             "postal_code": a.postcode.strip(), "postal_city": a.city.strip(),
+             "province": a.province.strip(),
+             "country": (a.country or c.config.country or "").strip()},
+            target=f"company {co['pk']} {co['name']}: address {title!r}")
+
+
+def create(c, a):
+    existing = c.list("company/", limit=100, search=a.name.strip())
+    name = validate.check_company_create(a.name, existing)
+    payload = {"name": name, "is_supplier": True, "is_customer": False,
+               "is_manufacturer": False,
+               "currency": a.currency or c.config.currency,
+               "website": a.website, "email": a.email}
+    if not payload["currency"]:
+        del payload["currency"]
+    c.write("POST", "company/", payload, target=f"new supplier {name!r}")
+
+
+VERBS = {
+    "show": show,
+    "list": list_,
+    "parts": parts,
+    "part-add": part_add,
+    "attach": attach,
+    "address-add": address_add,
+    "create": create,
+}
