@@ -448,6 +448,7 @@ def test_unapproved_supplier(monkeypatch):
     inventree_cli/cmd_*.py     one module per noun
     inventree_cli/policy.py    the site policy base class
     tests/                     offline; run pytest
+    tests/live/                against a throwaway server; see the file's header
 
 To add a verb, put its check in `validate/` as a pure function with a
 test, resolve references through `resolve.py`, and send the write

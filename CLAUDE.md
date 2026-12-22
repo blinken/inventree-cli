@@ -103,6 +103,7 @@ comments, help text, commit messages and this file.
 | `tests/test_shipments.py` | shipment life cycle, order completion, concessions |
 | `tests/test_to.py` | transfer orders |
 | `tests/test_validate.py` | the other checks in `validate.py` |
+| `tests/live/test_live.py` | opt-in round trips against a throwaway server |
 | `tests/conftest.py` | holds every FakeClient request to the published API schema |
 | `tests/api_511.json`, `tests/make_contract.py` | the schema's fields and filters, and the script that rebuilds them |
 | `pyproject.toml` | packaging metadata and version |
@@ -118,7 +119,7 @@ Update this table when a file or noun is added, moved or removed.
     python -m venv .venv && .venv/bin/pip install -e '.[test]'
     .venv/bin/pytest -q
 
-Tests are offline. Do not point development work at a live server unless
+Tests are offline; `tests/live/` skips unless a server is named. Do not point development work at a live server unless
 asked, and never use `--apply` against one without explicit approval.
 
 Adding a verb:
