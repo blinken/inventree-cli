@@ -1,6 +1,7 @@
 """Shared checks: statuses, dates, text, files and locations."""
 
 import datetime as dt
+from pathlib import Path
 
 from .. import CliError
 
@@ -107,6 +108,19 @@ def check_attachment(path_exists: bool, size: int, upload_name: str,
     if size == 0:
         raise CliError("attachment file is empty")
     return upload_name not in existing_names
+
+
+def check_download(attachment: dict, output: str | None) -> Path:
+    """Where an attachment is to be saved. The default name comes from the
+    server, so it is reduced to a plain, visible filename."""
+    pk = attachment.get("pk")
+    if not attachment.get("attachment"):
+        raise CliError(f"attachment {pk} is a link, not a file: {attachment.get('link')}")
+    name = Path(attachment.get("filename") or "").name.lstrip(".")
+    out = Path(output or name or f"attachment-{pk}")
+    if out.exists():
+        raise CliError(f"{out} exists; name another file with -o")
+    return out
 
 
 def pick_label_template(templates: list[dict], ref: str, kind: str = "label") -> dict:

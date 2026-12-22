@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 
 from . import CliError, validate
+from .output import emit_json, table
 
 
 def attach(c, a, model_type: str, pk: int, target: str, name_in_skip: str | None = None):
@@ -30,6 +31,21 @@ def attach_parser(x):
     x.add_argument("file")
     x.add_argument("--comment", default="")
     x.add_argument("--as", dest="upload_name", help="filename to store under")
+
+
+def attachments_parser(s, flags):
+    x = s.add_parser("attachments", parents=[flags], help="files and links on a record")
+    x.add_argument("ref")
+
+
+def attachments(c, a, model_type: str, pk: int, header: str):
+    rows = c.list("attachment/", limit=a.limit, model_type=model_type, model_id=pk)
+    if a.json:
+        return emit_json(rows)
+    print(header)
+    table(rows, [("pk", "pk", 6), ("file or link", lambda r: r.get("filename") or r.get("link"), 50),
+                 ("bytes", "file_size"), ("uploaded", "upload_date"),
+                 ("comment", "comment", 50)], a.wide)
 
 
 def fetch_output(c, resp: dict, out: Path, what: str):

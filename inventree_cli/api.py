@@ -9,6 +9,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 import requests
 from inventree.api import InvenTreeAPI
@@ -37,6 +38,21 @@ def _body(e: Exception) -> str:
     if not d:
         return str(e)
     return f"HTTP {d.get('status_code')}: {str(d.get('body', ''))[:600]}"
+
+
+def _download_elsewhere(url: str, destination: Path):
+    """A file the server keeps on another host, behind a signed URL. The
+    library would send the API token there, so fetch it without."""
+    where = "{0.scheme}://{0.netloc}{0.path}".format(urlsplit(url))  # no signature
+    try:
+        with requests.get(url, stream=True, timeout=60) as resp:
+            if resp.status_code != 200:
+                raise ApiError(f"download {where}: HTTP {resp.status_code}")
+            with open(destination, "wb") as f:
+                for chunk in resp.iter_content(65536):
+                    f.write(chunk)
+    except requests.exceptions.RequestException as e:
+        raise ApiError(f"download {where}: {type(e).__name__}")
 
 
 def connect(config: Config) -> InvenTreeAPI:
@@ -108,6 +124,9 @@ class Client:
         return out[:limit]
 
     def download(self, url: str, destination: Path):
+        target = urlsplit(url)
+        if target.netloc and target[:2] != urlsplit(self.config.server)[:2]:
+            return _download_elsewhere(url, destination)
         try:
             ok = self.api.downloadFile(url, str(destination), overwrite=True)
         except Exception as e:

@@ -31,6 +31,7 @@ def register(sub, flags):
     x.add_argument("file")
     x.add_argument("--comment", default="")
     x.add_argument("--as", dest="upload_name", help="filename to store under")
+    common.attachments_parser(s, flags)
     x = s.add_parser("address-add", parents=[flags],
                      help="add a postal address to a company record (write)")
     x.add_argument("ref")
@@ -198,6 +199,11 @@ def attach(c, a):
     co = resolve.company(c, a.ref)
     common.attach(c, a, "company", co["pk"], f"company {co['pk']} {co['name']}",
                   co["name"])
+
+
+def attachments(c, a):
+    co = resolve.company(c, a.ref)
+    common.attachments(c, a, "company", co["pk"], f"company {co['pk']} {co['name']}")
 
 
 def address_add(c, a):
@@ -375,6 +381,7 @@ VERBS = {
     "parts": parts,
     "part-add": part_add,
     "attach": attach,
+    "attachments": attachments,
     "address-add": address_add,
     "create": create,
     "set": set_,

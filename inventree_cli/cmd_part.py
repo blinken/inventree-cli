@@ -1,7 +1,7 @@
 import argparse
 import datetime as dt
 
-from . import CliError, resolve, validate
+from . import CliError, common as common_steps, resolve, validate
 from .output import emit_json, kv, table
 
 
@@ -135,6 +135,10 @@ def register(sub, common):
     x = s.add_parser("stocktake", parents=[common],
                      help="record today's stock level and value of a part (write)")
     x.add_argument("ref")
+    x = s.add_parser("attach", parents=[common], help="upload a file to a part (write)")
+    x.add_argument("ref")
+    common_steps.attach_parser(x)
+    common_steps.attachments_parser(s, common)
     return s
 
 
@@ -165,6 +169,16 @@ COLS = [("pk", "pk", 6), ("IPN", "IPN", 14), ("name", "name", 32),
 
 def run(c, a):
     VERBS[a.verb](c, a)
+
+
+def attach(c, a):
+    p = resolve.part(c, a.ref)
+    common_steps.attach(c, a, "part", p["pk"], f"part {p['pk']} {p.get('name')}", p.get("name"))
+
+
+def attachments(c, a):
+    p = resolve.part(c, a.ref)
+    common_steps.attachments(c, a, "part", p["pk"], f"part {p['pk']} {p.get('name')}")
 
 
 def show(c, a):
@@ -582,6 +596,7 @@ def stocktake(c, a):
 
 
 VERBS = {
+    "attach": attach, "attachments": attachments,
     "show": show,
     "list": list_,
     "create": create,

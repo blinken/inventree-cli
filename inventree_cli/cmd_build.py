@@ -121,6 +121,7 @@ def register(sub, common):
     x = s.add_parser("attach", parents=[common], help="upload a file to a build (write)")
     x.add_argument("ref")
     common_steps.attach_parser(x)
+    common_steps.attachments_parser(s, common)
     return s
 
 
@@ -436,6 +437,11 @@ def scrap_outputs(c, a):
             context={"build": b, "outputs": outputs})
 
 
+def attachments(c, a):
+    b = resolve.build(c, a.ref)
+    common_steps.attachments(c, a, "build", b["pk"], f"build {b['reference']}")
+
+
 def attach(c, a):
     b = resolve.build(c, a.ref)
     common_steps.attach(c, a, "build", b["pk"], f"build {b['reference']}")
@@ -461,4 +467,5 @@ VERBS = {
     "consume": consume,
     "scrap-outputs": scrap_outputs,
     "attach": attach,
+    "attachments": attachments,
 }

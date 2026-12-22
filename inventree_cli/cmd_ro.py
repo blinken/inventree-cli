@@ -63,6 +63,7 @@ def register(sub, flags):
     x = s.add_parser("attach", parents=[flags], help="upload a file to an order (write)")
     x.add_argument("ref")
     common.attach_parser(x)
+    common.attachments_parser(s, flags)
     return s
 
 
@@ -214,6 +215,11 @@ def receive(c, a):
             context={"ro": ro, "line": line, "item": item})
 
 
+def attachments(c, a):
+    ro = resolve.ro(c, a.ref)
+    common.attachments(c, a, "returnorder", ro["pk"], f"RO {ro['reference']}")
+
+
 def attach(c, a):
     ro = resolve.ro(c, a.ref)
     common.attach(c, a, "returnorder", ro["pk"], f"RO {ro['reference']}")
@@ -222,5 +228,5 @@ def attach(c, a):
 VERBS = {
     "list": list_, "show": show, "create": create, "add-line": add_line,
     "add-extra": add_extra, "set": set_, "issue": issue, "hold": hold,
-    "receive": receive, "complete": complete, "attach": attach,
+    "receive": receive, "complete": complete, "attach": attach, "attachments": attachments,
 }

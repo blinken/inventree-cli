@@ -119,6 +119,8 @@ force a reading. The tool never guesses between two matches.
 | `build lines <ref>`, `build allocations <ref>` | BOM lines with required, allocated and consumed; allocated stock by line |
 | `so list [--open] [--customer] [--late]`, `so show <ref>` | sales orders; one order with lines and each shipment's state |
 | `location list [--search]`, `location show <ref>`, `project list [--search]` | stock locations; project codes |
+| `<noun> attachments <ref>` | files and links on a `part`, `stock` item, `company`, `po`, `so`, `ro` or `build` |
+| `attachment get <pk> [-o FILE]` | saves one of those files. Needs `--apply`; never overwrites |
 
 ## Write verbs
 
@@ -148,6 +150,7 @@ Each is a dry run unless `--apply` is given.
 | `part set-ipn <ref> --ipn X` | the part has no IPN yet; no other part uses it |
 | `part param-set <ref> --name N --value V` | the parameter template exists; creates or replaces |
 | `part set-testable <ref>` | part active, not a template or virtual |
+| `part attach <ref> <file>` | as `company attach` |
 | `part template-add <part> --name "…" [flags] [--choices a,b]` | part is testable; no template of that name or key |
 | `part template-set <part> <template> [flags]` | sends only the fields that differ; never renames, since results cite the key |
 | `location create --name N --like <location>` | name unused under the same parent. Copies the parent, type and flags |

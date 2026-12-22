@@ -19,6 +19,7 @@ def register(s, common):
     x = s.add_parser("attach", parents=[common], help="upload a file to an item (write)")
     x.add_argument("ref")
     common_steps.attach_parser(x)
+    common_steps.attachments_parser(s, common)
     x = s.add_parser("status", parents=[common], help="set item status (write)")
     x.add_argument("ref")
     x.add_argument("--status", required=True,
@@ -42,6 +43,11 @@ def register(s, common):
 def attach(c, a):
     item = resolve.stock(c, a.ref)
     common_steps.attach(c, a, "stockitem", item["pk"], label_of(item))
+
+
+def attachments(c, a):
+    item = resolve.stock(c, a.ref)
+    common_steps.attachments(c, a, "stockitem", item["pk"], label_of(item))
 
 
 def status(c, a):
@@ -126,6 +132,7 @@ def set_(c, a):
 VERBS = {
     "set": set_,
     "attach": attach,
+    "attachments": attachments,
     "status": status,
     "set-batch": set_batch,
     "set-notes": set_notes,

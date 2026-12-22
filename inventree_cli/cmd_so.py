@@ -118,6 +118,7 @@ def register(sub, common):
     x = s.add_parser("attach", parents=[common], help="upload a file to an order (write)")
     x.add_argument("ref")
     common_steps.attach_parser(x)
+    common_steps.attachments_parser(s, common)
     return s
 
 
@@ -488,6 +489,11 @@ def shipment_add(c, a):
             context={"so": so})
 
 
+def attachments(c, a):
+    so = resolve.so(c, a.ref)
+    common_steps.attachments(c, a, "salesorder", so["pk"], f"SO {so['reference']}")
+
+
 def attach(c, a):
     so = resolve.so(c, a.ref)
     common_steps.attach(c, a, "salesorder", so["pk"], f"SO {so['reference']}")
@@ -512,4 +518,5 @@ VERBS = {
     "set-extra": set_extra,
     "shipment-add": shipment_add,
     "attach": attach,
+    "attachments": attachments,
 }

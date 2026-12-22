@@ -82,6 +82,7 @@ def register(sub, flags):
     x.add_argument("-o", "--output", help="PDF to write (default: PurchaseOrder-<ref>.pdf)")
     x = s.add_parser("complete", parents=[flags], help="Placed -> Complete when fully received (write)")
     x.add_argument("ref")
+    common.attachments_parser(s, flags)
     x = s.add_parser("attach", parents=[flags],
                      help="upload a supplier document to an order (write)")
     x.add_argument("ref")
@@ -333,6 +334,11 @@ def attach(c, a):
     common.attach(c, a, "purchaseorder", po["pk"], _label(po), po["reference"])
 
 
+def attachments(c, a):
+    po = resolve.po(c, a.ref)
+    common.attachments(c, a, "purchaseorder", po["pk"], _label(po))
+
+
 def receive(c, a):
     po = resolve.po(c, a.ref)
     line = _line(c, po, a.line)
@@ -419,6 +425,7 @@ VERBS = {
     "pdf": pdf,
     "complete": complete,
     "attach": attach,
+    "attachments": attachments,
     "receive": receive,
     "hold": hold,
     "set-extra": set_extra,

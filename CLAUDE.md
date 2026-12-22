@@ -75,7 +75,8 @@ comments, help text, commit messages and this file.
 | `inventree_cli/testing.py` | `FakeClient`, `run`, `refused`; public, for testing a policy offline |
 | `inventree_cli/cmd_part.py` | `part`: show, list, create, fields and flags, BOM, parameters, pricing, test templates |
 | `inventree_cli/cmd_category.py` | `category`: part categories |
-| `inventree_cli/common.py` | steps several nouns share: attachments, rendered output |
+| `inventree_cli/common.py` | steps several nouns share: attachments, rendered output, holds |
+| `inventree_cli/cmd_attachment.py` | `attachment`: save an attached file |
 | `inventree_cli/cmd_stock/` | `stock`: `read`, `quantity`, `fields`, `structure`, `labels`; `shared` holds columns and the item's description |
 | `inventree_cli/cmd_test.py` | `test`: add a test result |
 | `inventree_cli/cmd_company.py` | `company`: show, list, create, supplier parts, addresses, attachments |
@@ -86,6 +87,7 @@ comments, help text, commit messages and this file.
 | `inventree_cli/cmd_location.py` | `location`: list, create |
 | `inventree_cli/cmd_project.py` | `project`: project codes |
 | `tests/test_client_write.py` | the write path, the log, `connect()`, and that no module deletes |
+| `tests/test_attachments.py` | attachment verbs and downloads |
 | `tests/test_cmd_so.py` | sales order verbs: wiring and requests, against a stub |
 | `tests/test_config.py` | configuration from the environment |
 | `tests/test_policy.py` | what a policy is told; where policy or defaults change behaviour |
