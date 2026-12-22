@@ -144,7 +144,7 @@ Each is a dry run unless `--apply` is given.
 | `part set <ref> [--name] [--revision] [--keywords] [--units] [--link] [--minimum-stock] [--category] [--default-location] [--active\|--inactive] [--locked\|--unlocked] [--[no-]trackable] [--[no-]assembly] [--[no-]component] [--[no-]purchaseable] [--[no-]salable]` | sends only what differs. Refused: units on a part in use; `--trackable` where it would spread to other assemblies; dropping a flag that serialised stock or a BOM depends on |
 | `category create --name N (--like C \| --parent C)` | name unused under the same parent |
 | `category set <ref> [--name] [--description] [--parent] [--default-location] [--keywords]` | no name clash; not into its own subtree |
-| `part bom-add <assembly> --part P --quantity N [--note]` | assembly active and not locked; component active, flagged component, not already on the BOM, not the assembly itself |
+| `part bom-add <assembly> --part P --quantity N [--note]` | assembly active and not locked; component active, flagged component, not already on the BOM, not the assembly itself; a trackable component needs a trackable assembly |
 | `part bom-set <assembly> --line L [--quantity] [--note] [--reference] [--optional\|--not-optional]` | assembly not locked; the line is its own, not inherited |
 | `part substitute-add <assembly> --line L --substitute P` | as above; substitute active, a component, not already listed |
 | `part bom-copy <assembly> --from <assembly>` | target not locked; no component in common. Nothing on the target is removed |
@@ -228,10 +228,10 @@ the record, so they are writes. `--apply` saves the PDF.
 | Command | Checked before sending |
 |---|---|
 | `po create --supplier C [--target D] [--reference] [--responsible G]` | company is a supplier and active; target date not in the past; reference unused |
-| `po add-line <ref> --supplier-part SP --quantity N --price X` | order open; the supplier part is the order supplier's and active |
+| `po add-line <ref> --supplier-part SP --quantity N --price X` | order open; the supplier part is the order supplier's and active. Always a new line, never merged into one already there |
 | `po add-extra <ref> --reference "…" --quantity N --price X` | order open |
 | `po set <ref> [--description] [--supplier-reference] [--currency] [--responsible] [--address PK] [--target]` | order open, or Complete where only the description changes; the address is the supplier's |
-| `po set-line <ref> --line L [--price] [--notes] [--quantity] [--target]` | order open; the line is on it; quantity not below what has been received |
+| `po set-line <ref> --line L [--price] [--notes] [--quantity] [--target]` | order open; the line is on it; quantity not below what has been received. The price stays unless `--price` is given |
 | `po set-extra <ref> --line PK [--reference] [--quantity] [--price] [--notes]` | order open; the line is on it |
 | `po hold <ref>` | order Pending or Placed. `po issue` takes it off hold |
 | `po issue <ref>` | order Pending or On Hold, with at least one line |
@@ -276,8 +276,8 @@ removal. The server checks little of this itself, so the tool does.
 | `build set-notes <ref> --notes "…"` | not empty |
 | `build issue <ref>` | build Pending or On Hold |
 | `build add-outputs <ref> --serials S,S` | build in Production; serials not in use; no more outputs than the build has room for |
-| `build allocate <ref> --line L --stock S [--quantity N] [--output O]` | item is the line's part, in stock and OK; never more than the item has free or the line needs; a trackable line needs `--output` |
-| `build auto-allocate <ref>`, `build unallocate <ref> --line L` | build open. The server's auto-allocation may take Attention or Damaged stock, which `build allocate` refuses |
+| `build allocate <ref> --line L --stock S [--quantity N] [--output O]` | item is the line's part, in stock and OK; never more than the item has free or the line still needs (consumed stock counts); a trackable line needs `--output` |
+| `build auto-allocate <ref>`, `build unallocate <ref> --line L` | build open; `unallocate` on a trackable line needs `--output`. The server's auto-allocation may take Attention or Damaged stock, which `build allocate` refuses |
 | `build set <ref> [--title] [--target] [--priority] [--destination]` | build not closed |
 | `build set-allocation <ref> --allocation PK --quantity N` | within what the item has free and the line needs; not a trackable line |
 | `build consume <ref> --line L` | build in Production; line untracked and allocated |

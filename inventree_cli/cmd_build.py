@@ -298,6 +298,7 @@ def unallocate(c, a):
     b = resolve.build(c, a.ref)
     validate.check_build_open(b)
     line = _line(c, b, a.line)
+    validate.check_unallocate(line, a.output)
     payload = {"build_line": line["pk"]}
     if a.output:
         out = resolve.stock(c, a.output)
@@ -306,8 +307,10 @@ def unallocate(c, a):
     if not line.get("allocated"):
         print(f"no change: line {line['pk']} has nothing allocated")
         return
+    what = (f"what output pk {payload['output']} has allocated on"
+            if "output" in payload else f"{line['allocated']:g} allocated to")
     c.write("POST", f"build/{b['pk']}/unallocate/", payload,
-            target=f"{_label(b)}: remove {line['allocated']:g} allocated to line "
+            target=f"{_label(b)}: remove {what} line "
                    f"{line['pk']} {(line.get('part_detail') or {}).get('name')}",
             record_url=f"build/item/?build={b['pk']}&limit=500")
 

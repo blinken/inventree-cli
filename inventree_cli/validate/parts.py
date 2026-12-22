@@ -138,6 +138,16 @@ def check_part_create(name: str, description: str, like: dict,
     return payload
 
 
+def check_trackable_spread(assembly: dict, components: list[str]):
+    """A trackable component makes the server mark its assembly trackable,
+    and every assembly using that one. That is left to be asked for."""
+    if components:
+        raise CliError(f"{', '.join(str(n) for n in components)}: trackable, so the server "
+                       f"would make {assembly.get('name')} trackable too, and every "
+                       f"assembly using it. Run `part set pk:{assembly.get('pk')} "
+                       "--trackable --apply` first")
+
+
 def check_bom_add(assembly: dict, sub: dict, quantity: float, note: str,
                   existing: list[dict]) -> dict:
     """Payload for one new BOM line. `existing` are the assembly's BOM
@@ -158,6 +168,8 @@ def check_bom_add(assembly: dict, sub: dict, quantity: float, note: str,
         raise CliError("an assembly cannot be on its own BOM")
     if quantity <= 0:
         raise CliError("quantity must be positive")
+    if sub.get("trackable") and not assembly.get("trackable"):
+        check_trackable_spread(assembly, [sub.get("name")])
     for e in existing:
         if e.get("sub_part") == sub.get("pk"):
             raise CliError(f"{sub.get('name')} is already on the BOM of {name} "

@@ -483,6 +483,9 @@ def test_bom_add():
     assert err(v.check_bom_add, asm, {**sub, "pk": 317}, 20, "", []) == \
         "an assembly cannot be on its own BOM"
     assert err(v.check_bom_add, asm, sub, 0, "", []) == "quantity must be positive"
+    assert err(v.check_bom_add, asm, {**sub, "trackable": True}, 20, "", []) == (
+        "SPACER-4: trackable, so the server would make FILTER-1 trackable too, and "
+        "every assembly using it. Run `part set pk:317 --trackable --apply` first")
     assert err(v.check_bom_add, asm, sub, 20, "",
                [{"pk": 9, "sub_part": 356, "quantity": 20.0}]) == \
         "SPACER-4 is already on the BOM of FILTER-1 (line 9, quantity 20.0)"

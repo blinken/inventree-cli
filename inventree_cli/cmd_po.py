@@ -216,7 +216,9 @@ def add_line(c, a):
     payload = {"order": po["pk"], "part": sp["pk"], "quantity": a.quantity,
                "purchase_price": a.price,
                "purchase_price_currency": a.currency or c.config.currency,
-               "notes": a.notes}
+               # else the server adds the quantity to a like line and
+               # drops this price and note
+               "notes": a.notes, "merge_items": False}
     if not payload["purchase_price_currency"]:
         del payload["purchase_price_currency"]
     c.write("POST", "order/po-line/", payload,
@@ -269,7 +271,9 @@ def set_line(c, a):
         print(f"current: {key} = {line.get(key)!r}")
     # The server refuses a line PATCH that omits the order or the
     # supplier part, so the line's own values are sent back unchanged.
-    payload = {"order": po["pk"], "part": line["part"], **payload}
+    # A PATCH that does not say otherwise has the server recalculate the
+    # price from the supplier's price breaks (1.4.1 source, 2026-12-22).
+    payload = {"order": po["pk"], "part": line["part"], "auto_pricing": False, **payload}
     c.write("PATCH", f"order/po-line/{line['pk']}/", payload,
             target=f"{_label(po)}: line {line['pk']} {line.get('sku')}",
             record_url=f"order/po-line/{line['pk']}/")

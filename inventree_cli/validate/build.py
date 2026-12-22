@@ -3,7 +3,7 @@
 import datetime as dt
 
 from .. import CliError
-from .common import check_status, BUILD_STATUS, parse_date
+from .common import check_status, BUILD_STATUS, exact, parse_date
 from .stock import check_part_for_stock
 
 
@@ -49,10 +49,14 @@ def check_build_allocate(build: dict, line: dict, item: dict, quantity: float | 
         raise CliError(f"stock item {item.get('pk')} is {item.get('status_text')}; "
                        "only OK stock can be allocated")
     free = float(item.get("quantity") or 0) - float(item.get("allocated") or 0)
-    remaining = float(line.get("quantity") or 0) - float(line.get("allocated") or 0)
+    # consumed stock leaves the allocated figure but still counts
+    consumed = float(line.get("consumed") or 0)
+    remaining = exact(float(line.get("quantity") or 0) - consumed
+                      - float(line.get("allocated") or 0))
     if remaining <= 0:
+        used = f", {consumed:g} consumed" if consumed else ""
         raise CliError(f"line {line.get('pk')} {part_name} is fully allocated "
-                       f"({line.get('allocated'):g} of {line.get('quantity'):g})")
+                       f"({line.get('allocated') or 0:g}{used} of {line.get('quantity'):g})")
     if line.get("trackable"):
         if output is None:
             raise CliError(f"line {line.get('pk')} {part_name} is trackable; "
@@ -80,6 +84,14 @@ def check_build_allocate(build: dict, line: dict, item: dict, quantity: float | 
                        f"({line.get('allocated'):g} of {line.get('quantity'):g} "
                        f"allocated); cannot allocate {quantity:g}")
     return quantity
+
+
+def check_unallocate(line: dict, output: str | None):
+    """Without an output the server removes only allocations that have
+    none, which on a trackable line is nothing."""
+    if line.get("trackable") and not output:
+        raise CliError(f"line {line.get('pk')} is trackable; give --output, or nothing "
+                       "is removed")
 
 
 def check_build_create(part: dict, quantity: float, target: str | None,

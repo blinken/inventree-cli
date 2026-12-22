@@ -7,6 +7,7 @@ from .. import CliError
 from .common import (check_field_changes, check_not_past, check_price,
                      check_status)
 from .common import SO_STATUS, STOCK_STATUS, _so_text, _status_text, check_notes, not_future, parse_date
+from .common import exact
 
 
 SO_EDITABLE = {10, 15, 25}
@@ -110,9 +111,14 @@ def _check_allocation_open(so: dict, line: dict, shipment: dict):
                        "check (so shipment-check --uncheck), allocate, then check it again")
 
 
+def _committed(line: dict) -> float:
+    """What is allocated or shipped. The server's `allocated` includes
+    the allocations already despatched, so the two are not added."""
+    return max(float(line.get("allocated") or 0), float(line.get("shipped") or 0))
+
+
 def _still_needed(line: dict) -> float:
-    return ((line.get("quantity") or 0) - (line.get("allocated") or 0)
-            - (line.get("shipped") or 0))
+    return exact((line.get("quantity") or 0) - _committed(line))
 
 
 def check_so_allocate_quantity(so: dict, line: dict, shipment: dict, item: dict,
@@ -459,7 +465,7 @@ def check_so_line_set(so: dict, line: dict, quantity: float | None,
     if line.get("order") != so.get("pk"):
         raise CliError(f"line {line.get('pk')} is not on {so.get('reference')}")
     if quantity is not None:
-        committed = float(line.get("allocated") or 0) + float(line.get("shipped") or 0)
+        committed = _committed(line)
         if quantity <= 0:
             raise CliError("quantity must be positive")
         if quantity < committed:

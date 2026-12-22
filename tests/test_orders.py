@@ -14,7 +14,8 @@ SO = {"pk": 21, "reference": "SO-0046", "status": 15, "customer": 97}
 BUILD = {"pk": 52, "reference": "BO-0052", "status": 20, "part": 248,
          "part_name": "WIDGET", "status_text": "Production", "priority": 0,
          "title": "", "destination": None, "target_date": None}
-SO_LINE = {"pk": 63, "order": 21, "part": 248, "quantity": 5.0, "allocated": 1.0,
+# `allocated` includes the two already shipped, as the server reports it
+SO_LINE = {"pk": 63, "order": 21, "part": 248, "quantity": 5.0, "allocated": 3.0,
            "shipped": 2.0, "sale_price": 3.0, "notes": "", "target_date": None}
 SHIPMENT = {"pk": 28, "order": 21, "reference": "1", "shipment_date": None,
             "delivery_date": None, "checked_by": None}
@@ -54,7 +55,7 @@ def test_po_line_quantity_not_below_received():
     data = {"order/po-line/": [line]}
     assert sent("po", "set-line", "1", "--line", "65", "--quantity", "8", data=data) == (
         "po.set-line", "PATCH", "order/po-line/65/",
-        {"order": 51, "part": 314, "quantity": 8.0})
+        {"order": 51, "part": 314, "auto_pricing": False, "quantity": 8.0})
     assert refusal("po", "set-line", "1", "--line", "65", "--quantity", "3",
                    data=data) == ("line 65 has 4 received; its quantity cannot be 3")
 
@@ -157,3 +158,37 @@ def test_late_means_after_target():
     assert [v.is_late(r, "shipment_date", {10, 15, 25}) for r in rows] == [True, True, False]
     run(FakeClient(**{"order/so/": rows}), "so", "list", "--late")
     run(FakeClient(), "build", "list", "--late")
+
+
+def test_a_note_on_a_purchase_line_leaves_its_price_alone():
+    line = {"pk": 65, "order": 51, "sku": "W-1", "part": 314, "quantity": 10.0,
+            "received": 0.0, "notes": ""}
+    assert sent("po", "set-line", "1", "--line", "65", "--notes", "spare",
+                data={"order/po-line/": [line]})[3] == {
+        "order": 51, "part": 314, "auto_pricing": False, "notes": "spare"}
+
+
+def test_a_second_purchase_line_is_not_merged_into_the_first(records):
+    records("supplier_part", {"pk": 314, "supplier": 7, "SKU": "W-1", "active": True})
+    records("po", {**PO, "supplier": 7})
+    assert sent("po", "add-line", "1", "--supplier-part", "W-1", "--quantity", "2",
+                "--price", "3")[3] == {
+        "order": 51, "part": 314, "quantity": 2.0, "purchase_price": 3.0, "notes": "",
+        "merge_items": False}
+
+
+def build_line(**over):
+    return {"pk": 9, "build": 52, "part": 248, "bom_item": 9, "quantity": 10.0, "allocated": 0.0,
+            "consumed": 10.0, "trackable": False, **over}
+
+
+def test_consumed_stock_is_not_allocated_again():
+    data = {"build/line/": [build_line()], "bom/9/": {}}
+    assert refusal("build", "allocate", "1", "--line", "9", "--stock", "5", data=data) == \
+        "line 9 248 is fully allocated (0, 10 consumed of 10)"
+
+
+def test_unallocating_a_trackable_line_needs_the_output():
+    data = {"build/line/": [build_line(trackable=True, allocated=2.0, consumed=0.0)]}
+    assert refusal("build", "unallocate", "1", "--line", "9", data=data) == (
+        "line 9 is trackable; give --output, or nothing is removed")
