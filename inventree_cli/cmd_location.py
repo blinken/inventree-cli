@@ -1,4 +1,4 @@
-from . import CliError, resolve, validate
+from . import CliError, common as common_steps, resolve, validate
 from .output import emit_json, kv, table
 
 COLS = [("pk", "pk", 6), ("path", "pathstring", 60), ("description", "description", 40),
@@ -27,6 +27,10 @@ def register(sub, common):
     x.add_argument("--description")
     x.add_argument("--parent", help="location to move it under: pk, name or path")
     x.add_argument("--type", help="location type, by name")
+    x = s.add_parser("label", parents=[common],
+                     help="render labels and optionally print them (write)")
+    x.add_argument("refs", nargs="+", help="one label each")
+    common_steps.label_parser(x)
     return s
 
 
@@ -55,6 +59,12 @@ def show(c, a):
              ("structural", "structural"), ("external", "external"),
              ("type", "location_type"), ("items", "items"),
              ("sublocations", "sublocations")])
+
+
+def label(c, a):
+    places = [resolve.location(c, r) for r in a.refs]
+    common_steps.label(c, a, "stocklocation", places,
+                       lambda p: p.get("pathstring") or p.get("name"), "location")
 
 
 def create(c, a):
@@ -92,4 +102,4 @@ def set_(c, a):
             record_url=f"stock/location/{loc['pk']}/", context={"location": loc})
 
 
-VERBS = {"list": list_, "show": show, "create": create, "set": set_}
+VERBS = {"list": list_, "show": show, "create": create, "set": set_, "label": label}

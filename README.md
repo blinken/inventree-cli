@@ -194,6 +194,17 @@ Each is a dry run unless `--apply` is given.
 go in InvenTree's one batch field. They are separate flags so that a site
 policy can hold each to its own format.
 
+### Labels and report PDFs
+
+The server renders these from its own templates, and may keep a copy on
+the record, so they are writes. `--apply` saves the PDF.
+
+| Command | Checked before sending |
+|---|---|
+| `part label <ref>…`, `location label <ref>…`, `build label <ref>…` `[--template T] [--printer Q] [-o FILE]` | as `stock label`: without `--template`, lists the templates |
+| `so pdf <ref> [--shipment N] [--template T] [-o FILE]` | template enabled. `--shipment` renders that shipment, such as a packing list |
+| `ro pdf <ref>`, `build pdf <ref>` `[--template T] [-o FILE]` | template enabled |
+
 ### Purchase orders
 
 | Command | Checked before sending |
@@ -358,6 +369,10 @@ records where the verb has resolved them:
 | `part.related-add` | `part`, `other` |
 | `part.bom-copy` | `part`, `source` |
 | `category.set` | `category` |
+| `po.pdf` | `po` |
+| `so.pdf` | `so`, and `shipment` with `--shipment` |
+| `ro.pdf` | `ro` |
+| `build.pdf` | `build` |
 | `company.set`, `company.contact-add` | `company` |
 | `company.price-break-add`, `company.supplier-part-set` | `company`, `supplier_part` |
 | `company.address-set` | `company`, `address` |

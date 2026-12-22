@@ -122,6 +122,13 @@ def register(sub, common):
     x.add_argument("ref")
     common_steps.attach_parser(x)
     common_steps.attachments_parser(s, common)
+    x = s.add_parser("label", parents=[common],
+                     help="render labels and optionally print them (write)")
+    x.add_argument("refs", nargs="+", help="one label each")
+    common_steps.label_parser(x)
+    x = s.add_parser("pdf", parents=[common], help="save the build order PDF (write)")
+    x.add_argument("ref")
+    common_steps.pdf_parser(x)
     return s
 
 
@@ -437,6 +444,17 @@ def scrap_outputs(c, a):
             context={"build": b, "outputs": outputs})
 
 
+def label(c, a):
+    builds = [resolve.build(c, r) for r in a.refs]
+    common_steps.label(c, a, "build", builds, lambda b: f"build {b['reference']}", "build")
+
+
+def pdf(c, a):
+    b = resolve.build(c, a.ref)
+    common_steps.pdf(c, a, "build", b["pk"], "InvenTree Build Order", f"build {b['reference']}",
+                     f"Build-{b['reference']}", {"build": b})
+
+
 def attachments(c, a):
     b = resolve.build(c, a.ref)
     common_steps.attachments(c, a, "build", b["pk"], f"build {b['reference']}")
@@ -468,4 +486,6 @@ VERBS = {
     "scrap-outputs": scrap_outputs,
     "attach": attach,
     "attachments": attachments,
+    "label": label,
+    "pdf": pdf,
 }

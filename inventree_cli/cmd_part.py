@@ -139,6 +139,10 @@ def register(sub, common):
     x.add_argument("ref")
     common_steps.attach_parser(x)
     common_steps.attachments_parser(s, common)
+    x = s.add_parser("label", parents=[common],
+                     help="render labels and optionally print them (write)")
+    x.add_argument("refs", nargs="+", help="one label each")
+    common_steps.label_parser(x)
     return s
 
 
@@ -179,6 +183,11 @@ def attach(c, a):
 def attachments(c, a):
     p = resolve.part(c, a.ref)
     common_steps.attachments(c, a, "part", p["pk"], f"part {p['pk']} {p.get('name')}")
+
+
+def label(c, a):
+    parts = [resolve.part(c, r) for r in a.refs]
+    common_steps.label(c, a, "part", parts, lambda p: f"part {p['pk']} {p.get('name')}", "part")
 
 
 def show(c, a):
@@ -596,7 +605,7 @@ def stocktake(c, a):
 
 
 VERBS = {
-    "attach": attach, "attachments": attachments,
+    "attach": attach, "attachments": attachments, "label": label,
     "show": show,
     "list": list_,
     "create": create,

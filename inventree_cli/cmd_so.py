@@ -119,6 +119,11 @@ def register(sub, common):
     x.add_argument("ref")
     common_steps.attach_parser(x)
     common_steps.attachments_parser(s, common)
+    x = s.add_parser("pdf", parents=[common],
+                     help="save the order PDF, or a shipment's packing list (write)")
+    x.add_argument("ref")
+    x.add_argument("--shipment", help="render this shipment in place of the order")
+    common_steps.pdf_parser(x)
     return s
 
 
@@ -489,6 +494,19 @@ def shipment_add(c, a):
             context={"so": so})
 
 
+def pdf(c, a):
+    so = resolve.so(c, a.ref)
+    if a.shipment is None:
+        return common_steps.pdf(c, a, "salesorder", so["pk"], "InvenTree Sales Order",
+                                f"SO {so['reference']}", f"SalesOrder-{so['reference']}",
+                                {"so": so})
+    sh = _shipment(c, so, a.shipment)
+    common_steps.pdf(c, a, "salesordershipment", sh["pk"], "InvenTree Sales Order Shipment",
+                     f"SO {so['reference']} shipment {sh['reference']}",
+                     f"Shipment-{so['reference']}-{sh['reference']}",
+                     {"so": so, "shipment": sh})
+
+
 def attachments(c, a):
     so = resolve.so(c, a.ref)
     common_steps.attachments(c, a, "salesorder", so["pk"], f"SO {so['reference']}")
@@ -519,4 +537,5 @@ VERBS = {
     "shipment-add": shipment_add,
     "attach": attach,
     "attachments": attachments,
+    "pdf": pdf,
 }

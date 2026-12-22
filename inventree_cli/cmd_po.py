@@ -297,7 +297,8 @@ def pdf(c, a):
     before = attached()
     resp = c.write("POST", "report/print/",
                    {"template": tpl["pk"], "items": [po["pk"]]},
-                   target=f"{_label(po)}: PDF on template {tpl['name']!r}")
+                   target=f"{_label(po)}: PDF on template {tpl['name']!r}",
+                   context={"po": po})
     if resp is None:
         return
     out = Path(a.output or f"PurchaseOrder-{po['reference']}.pdf")

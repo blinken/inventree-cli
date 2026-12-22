@@ -1,5 +1,6 @@
 """Command steps that several nouns share."""
 
+import subprocess
 import time
 from pathlib import Path
 
@@ -46,6 +47,59 @@ def attachments(c, a, model_type: str, pk: int, header: str):
     table(rows, [("pk", "pk", 6), ("file or link", lambda r: r.get("filename") or r.get("link"), 50),
                  ("bytes", "file_size"), ("uploaded", "upload_date"),
                  ("comment", "comment", 50)], a.wide)
+
+
+def label_parser(x):
+    x.add_argument("--template", help="label template name or pk; omit to list them")
+    x.add_argument("--printer", help="CUPS queue to send the PDF to")
+    x.add_argument("-o", "--output", help="PDF to write (default: <noun>-labels_<pks>.pdf)")
+
+
+def label(c, a, model_type: str, records: list[dict], describe, noun: str):
+    """The server renders the label from its own template, so the QR code
+    and layout are the ones the web UI prints. The PDF is kept locally and
+    only goes to a printer when one is named."""
+    templates = c.list("label/template/", limit=200, model_type=model_type)
+    if not a.template:
+        table(templates, [("pk", "pk", 4), ("name", "name", 40),
+                          ("enabled", lambda r: "yes" if r.get("enabled") else "no"),
+                          ("width", "width"), ("height", "height")])
+        return
+    tpl = validate.pick_label_template(templates, a.template)
+    queues = subprocess.run(["lpstat", "-e"], capture_output=True,
+                            text=True).stdout.split() if a.printer else []
+    validate.check_printer(a.printer, queues)
+    pks = validate.unique_pks([r["pk"] for r in records], noun)
+    payload = {"template": tpl["pk"], "plugin": "inventreelabel", "items": pks}
+    target = (f"{len(pks)} label(s), template {tpl['name']!r}: "
+              + "; ".join(describe(r) for r in records)
+              + (f"; print on {a.printer}" if a.printer else "; PDF only"))
+    resp = c.write("POST", "label/print/", payload, target=target)
+    if resp is None:
+        return
+    out = Path(a.output or f"{noun}-labels_{'-'.join(str(p) for p in pks)}.pdf")
+    fetch_output(c, resp, out, "label")
+    if a.printer:
+        subprocess.run(["lp", "-d", a.printer, str(out)], check=True)
+
+
+def pdf_parser(x, template: str | None = None):
+    x.add_argument("--template", default=template, help="report template name or pk")
+    x.add_argument("-o", "--output", help="PDF to write (default: named after the record)")
+
+
+def pdf(c, a, model_type: str, pk: int, template: str, label: str, stem: str,
+        context: dict):
+    """The server renders the record on a report template, and keeps a
+    copy on the record if the template says so; hence a write."""
+    templates = c.list("report/template/", limit=200, model_type=model_type)
+    tpl = validate.pick_label_template(templates, a.template or template, "report")
+    resp = c.write("POST", "report/print/", {"template": tpl["pk"], "items": [pk]},
+                   target=f"{label}: PDF on template {tpl['name']!r}", context=context)
+    if resp is None:
+        return
+    out = Path(a.output or f"{stem.replace('/', '-')}.pdf")
+    fetch_output(c, resp, out, "report")
 
 
 def fetch_output(c, resp: dict, out: Path, what: str):

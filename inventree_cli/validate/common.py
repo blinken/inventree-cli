@@ -144,10 +144,10 @@ def check_printer(printer: str | None, queues: list[str]):
                        f"available: {', '.join(queues) or 'none'}")
 
 
-def unique_pks(pks: list[int]) -> list[int]:
+def unique_pks(pks: list[int], what: str = "stock") -> list[int]:
     dup = sorted({p for p in pks if pks.count(p) > 1})
     if dup:
-        raise CliError(f"stock pk {', '.join(str(p) for p in dup)} given more than once")
+        raise CliError(f"{what} pk {', '.join(str(p) for p in dup)} given more than once")
     return pks
 
 
