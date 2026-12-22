@@ -9,12 +9,14 @@ every name is importable from here.
 from .. import CliError
 from .common import (BUILD_STATUS, MAX_ATTACHMENT_BYTES, PO_OPEN, PO_STATUS, SO_STATUS,
     STOCK_STATUS, STOCK_STATUS_TEXT, _so_text, _status_text, add_stock_status,
-    batch_text, check_attachment, check_location, check_notes, check_printer,
+    batch_text, check_attachment, check_field_changes, check_location, check_notes, check_printer,
     check_quantity, not_future, parse_date, pick_label_template, resolve_bare,
     stock_status_code, unique_pks)
 from .stock import (SERIAL_RANGE, check_batch_assign, check_part_for_stock,
     check_serials_free, check_stock_move, check_stock_split, check_supplier_part_assign,
-    parse_serials)
+    parse_serials,
+    check_deletion, check_held, check_serialise, check_stock_add, check_stock_count,
+    check_stock_remove, would_delete)
 from .parts import (PART_COPIED, TEMPLATE_DESCRIPTION_MAX, _choices,
     _template_description, check_bom_add, check_param_set, check_part_create,
     check_part_description, check_part_ipn, check_set_testable, check_template_add,

@@ -102,7 +102,9 @@ force a reading. The tool never guesses between two matches.
 | `part templates <ref>` | its test templates |
 | `part bom <ref>` | bill of materials of an assembly |
 | `stock show <ref>` | one item with its attachments |
-| `stock list [--part] [--batch] [--location] [--serial-prefix] [--status] [--all]` | items in stock; `--all` includes consumed and sold |
+| `stock list [--part] [--batch] [--location] [--serial-prefix] [--serial-from] [--serial-to] [--status] [--search] [--supplier] [--customer] [--allocated] [--expired] [--expiry-before] [--all]` | items in stock; `--all` includes consumed and sold |
+| `stock history <ref>` | an item's tracking history |
+| `stock serials <part>` | a part's latest and next serial number |
 | `stock tests <ref>` | test results on an item |
 | `stock label <ref>…` | with no `--template`, the stock label templates |
 | `company show <ref>` | one company with its addresses and attachments |
@@ -141,6 +143,11 @@ Each is a dry run unless `--apply` is given.
 | Command | Checked before sending |
 |---|---|
 | `stock create --part P --location L (--serials S,S \| --quantity N) [--batch B \| --lot L] [--status S]` | part active, trackable if serialised; location not structural; serials an explicit list with no ranges or duplicates, none already in use |
+| `stock add <ref> --quantity N [--notes]` | item held, not serialised; whole numbers for a trackable part |
+| `stock remove <ref> --quantity N --notes "…"` | as `add`; never more than is unallocated. See [Deletion](#deletion) |
+| `stock count <ref> --quantity N [--location L] [--notes]` | item held; not below what is allocated; a serialised item counts as 1. See [Deletion](#deletion) |
+| `stock serialise <ref> --serials S,S --location L` | part trackable; serials unused; no more than is unallocated. See [Deletion](#deletion) |
+| `stock set <ref> [--expiry D] [--packaging] [--link] [--owner G] [--keep-when-empty]` | sends only the fields that differ; never clears one |
 | `stock status <ref> --status S [--notes]` | status known. Uses the change-status action, so the note lands in the tracking history |
 | `stock set-notes <ref> --notes "…"` | not empty |
 | `stock set-batch <ref> --batch B` | the item has no batch code yet |
@@ -203,14 +210,29 @@ A shipment moves one way: pending, checked, shipped, delivered.
 required and goes in the write log. What makes it valid is for a site
 policy to say.
 
+## Deletion
+
+There is no delete verb, but InvenTree itself deletes a stock item whose
+quantity reaches zero when the item has `delete_on_deplete` set (unless
+it is on a sales order or has items installed). Its test results and
+attachments go with it, and its tracking history is no longer attached
+to anything.
+
+So `stock remove`, `count` and `serialise` refuse a change that would do
+that. Either pass `--allow-delete`, or first run `stock set <ref>
+--keep-when-empty` and the item stays at zero with its history. With
+`--allow-delete --apply`, the write log also gets the item's history,
+test results and attachment list as they stood, though that cannot put
+the item back.
+
 ## What it does not do
 
 There is no delete, cancel or un-send, no completing an order or build
 short, and no creating or removing a shipment. Those are decisions, and
 they stay in the web UI.
 
-It has no stock add, remove or count yet, no return orders, and nothing
-for part categories or pricing.
+It has no stock merge (it deletes the merged items and their history), no
+return orders yet, and nothing for part categories or pricing.
 
 ## Site policy
 
@@ -252,7 +274,9 @@ records where the verb has resolved them:
 | `po.issue` | `po` |
 | `po.receive` | `po`, `line`, `part`, `serials` |
 | `stock.create` | `part`, `location`, `serials` |
-| `stock.set-batch` | `item` |
+| `stock.set-batch`, `stock.set` | `item` |
+| `stock.add`, `stock.remove`, `stock.count` | `item` |
+| `stock.serialise` | `item`, `part`, `serials` |
 | `build.create` | `part` |
 | `build.issue` | `build` |
 | `build.add-outputs` | `build`, `serials` |

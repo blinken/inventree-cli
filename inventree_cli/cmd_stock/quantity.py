@@ -24,6 +24,37 @@ def register(s, common):
     x.add_argument("--quantity", required=True, type=float,
                    help="quantity to move into the new item")
     x.add_argument("--location", help="pk, name or path; default: where the item is")
+    x = s.add_parser("add", parents=[common], help="add to an item's quantity (write)")
+    x.add_argument("ref")
+    x.add_argument("--quantity", required=True, type=float, help="amount to add")
+    x.add_argument("--notes", default="", help="recorded in the item's tracking history")
+    x = s.add_parser("remove", parents=[common],
+                     help="take from an item's quantity (write)")
+    x.add_argument("ref")
+    x.add_argument("--quantity", required=True, type=float, help="amount to remove")
+    x.add_argument("--notes", required=True,
+                   help="why; recorded in the item's tracking history")
+    _allow_delete(x)
+    x = s.add_parser("count", parents=[common],
+                     help="record a stocktake of an item (write)")
+    x.add_argument("ref")
+    x.add_argument("--quantity", required=True, type=float, help="amount counted")
+    x.add_argument("--location", help="where it was found, if it has moved")
+    x.add_argument("--notes", default="", help="recorded in the item's tracking history")
+    _allow_delete(x)
+    x = s.add_parser("serialise", parents=[common],
+                     help="turn quantity of a trackable part into serialised items (write)")
+    x.add_argument("ref")
+    x.add_argument("--serials", required=True, help="comma-separated, no ranges")
+    x.add_argument("--location", required=True, help="where the new items go")
+    x.add_argument("--notes", default="", help="recorded in the tracking history")
+    _allow_delete(x)
+
+
+def _allow_delete(x):
+    x.add_argument("--allow-delete", action="store_true",
+                   help="go ahead where the server deletes the emptied item and "
+                        "its history")
 
 
 def create(c, a):
@@ -82,10 +113,99 @@ def split(c, a):
             target=f"{label_of(item)}: {a.quantity:g} of "
                    f"{float(item.get('quantity') or 0):g} into a new item at "
                    f"{loc.get('pathstring') or loc.get('name')}",
-            record_url=f"stock/{item['pk']}/")
+            record_url=f"stock/{item['pk']}/",
+            created=lambda: c.list("stock/", limit=1000, ancestor=item["pk"]))
+
+
+def _deletion(c, a, item: dict, resulting: float) -> dict:
+    """Checks a change that may empty the item. Where the server will
+    delete it, says so, and reads what goes with it for the write log."""
+    if not validate.check_deletion(item, resulting, a.allow_delete):
+        return {}
+    pk = item["pk"]
+    print(f"warning: this deletes stock pk {pk}; its history, test results and "
+          "attachments are removed")
+    if not c.apply:
+        return {}
+    return {"snapshot": {
+        "history": c.list("stock/track/", limit=1000, item=pk),
+        "tests": c.list("stock/test/", limit=1000, stock_item=pk),
+        "attachments": c.list("attachment/", limit=200, model_type="stockitem",
+                              model_id=pk)}}
+
+
+def _adjust(c, url: str, item: dict, quantity: float, notes: str, target: str,
+            extra: dict, **kw):
+    payload = {"items": [{"pk": item["pk"], "quantity": quantity}], "notes": notes,
+               **extra}
+    c.write("POST", url, payload, target=target, record_url=f"stock/{item['pk']}/",
+            context={"item": item}, **kw)
+
+
+def add(c, a):
+    item = resolve.stock(c, a.ref)
+    validate.check_stock_add(item, a.quantity)
+    held = float(item.get("quantity") or 0)
+    _adjust(c, "stock/add/", item, a.quantity, a.notes,
+            f"{label_of(item)}: {held:g} + {a.quantity:g} = {held + a.quantity:g}", {})
+
+
+def remove(c, a):
+    item = resolve.stock(c, a.ref)
+    left = validate.check_stock_remove(item, a.quantity)
+    notes = a.notes.strip()
+    if not notes:
+        raise validate.CliError("--notes is empty; say why the stock is removed")
+    kw = _deletion(c, a, item, left)
+    _adjust(c, "stock/remove/", item, a.quantity, notes,
+            f"{label_of(item)}: {float(item['quantity']):g} - {a.quantity:g} = {left:g}",
+            {}, **kw)
+
+
+def count(c, a):
+    # An unchanged count is still sent: it records the stocktake date.
+    item = resolve.stock(c, a.ref)
+    validate.check_stock_count(item, a.quantity)
+    extra, where = {}, ""
+    if a.location:
+        loc = resolve.location(c, a.location)
+        validate.check_location(loc)
+        extra["location"] = loc["pk"]
+        where = f", at {loc.get('pathstring') or loc.get('name')}"
+    kw = _deletion(c, a, item, a.quantity)
+    _adjust(c, "stock/count/", item, a.quantity, a.notes,
+            f"{label_of(item)}: counted {a.quantity:g}, recorded "
+            f"{float(item.get('quantity') or 0):g}{where}", extra, **kw)
+
+
+def serialise(c, a):
+    item = resolve.stock(c, a.ref)
+    part = c.get(f"part/{item['part']}/")
+    serials = validate.parse_serials(a.serials)
+    left = validate.check_serialise(item, part, serials)
+    loc = resolve.location(c, a.location)
+    validate.check_location(loc)
+    validate.check_serials_free(serials, resolve.serial_holders(c, serials, part["pk"]))
+    kw = _deletion(c, a, item, left)
+
+    def made():
+        return [r for s in serials
+                for r in c.list("stock/", limit=20, serial=s, part=part["pk"])]
+    c.write("POST", f"stock/{item['pk']}/serialize/",
+            {"quantity": len(serials), "serial_numbers": ",".join(serials),
+             "destination": loc["pk"], "notes": a.notes},
+            target=f"{label_of(item)}: {len(serials)} of "
+                   f"{float(item.get('quantity') or 0):g} become serial(s) "
+                   f"{', '.join(serials)} at {loc.get('pathstring') or loc.get('name')}",
+            record_url=f"stock/{item['pk']}/", created=made,
+            context={"item": item, "part": part, "serials": serials}, **kw)
 
 
 VERBS = {
     "create": create,
     "split": split,
+    "add": add,
+    "remove": remove,
+    "count": count,
+    "serialise": serialise,
 }

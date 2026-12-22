@@ -6,6 +6,16 @@ from .shared import label_of
 
 
 def register(s, common):
+    x = s.add_parser("set", parents=[common],
+                     help="change expiry, packaging, link, owner or deletion when "
+                          "empty (write)")
+    x.add_argument("ref")
+    x.add_argument("--expiry", help="expiry date YYYY-MM-DD")
+    x.add_argument("--packaging")
+    x.add_argument("--link", help="URL recorded on the item")
+    x.add_argument("--owner", help="owner group, by exact name")
+    x.add_argument("--keep-when-empty", action="store_true",
+                   help="do not delete the item when its quantity reaches zero")
     x = s.add_parser("attach", parents=[common], help="upload a file to an item (write)")
     x.add_argument("ref")
     common_steps.attach_parser(x)
@@ -91,7 +101,30 @@ def set_supplier_part(c, a):
             record_url=f"stock/{item['pk']}/")
 
 
+def set_(c, a):
+    item = resolve.stock(c, a.ref)
+    asked = {
+        "expiry_date": (validate.parse_date(a.expiry, "expiry date").isoformat()
+                        if a.expiry else a.expiry),
+        "packaging": a.packaging,
+        "link": a.link,
+        "owner": (resolve.group_owner(c, a.owner)["pk"]
+                  if a.owner is not None else None),
+        "delete_on_deplete": False if a.keep_when_empty else None,
+    }
+    payload = validate.check_field_changes(item, asked)
+    if payload is None:
+        print(f"no change: {label_of(item)} already reads as given")
+        return
+    for k, v in payload.items():
+        print(f"{k}: {item.get(k)!r} -> {v!r}")
+    c.write("PATCH", f"stock/{item['pk']}/", payload,
+            target=f"{label_of(item)}: " + ", ".join(payload),
+            record_url=f"stock/{item['pk']}/", context={"item": item})
+
+
 VERBS = {
+    "set": set_,
     "attach": attach,
     "status": status,
     "set-batch": set_batch,

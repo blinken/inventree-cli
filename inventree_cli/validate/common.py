@@ -170,3 +170,29 @@ def _so_text(so: dict) -> str:
 
 def _status_text(code) -> str:
     return STOCK_STATUS_TEXT.get(code, code)
+
+
+def check_field_changes(current: dict, asked: dict) -> dict | None:
+    """The fields of `asked` that differ from the record; None when none
+    do. A value of None was not asked for. A field is replaced, never
+    cleared."""
+    asked = {k: v for k, v in asked.items() if v is not None}
+    if not asked:
+        raise CliError("nothing to set")
+    payload = {}
+    for key, value in asked.items():
+        old = current.get(key)
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise CliError(f"{key} is empty; a field is replaced, never "
+                               "cleared, by this tool")
+            if value == str(old or "").strip():
+                continue
+        elif isinstance(value, bool):
+            if old is value:
+                continue
+        elif old is not None and float(old) == float(value):
+            continue
+        payload[key] = value
+    return payload or None

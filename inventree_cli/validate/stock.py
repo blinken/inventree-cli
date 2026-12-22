@@ -121,3 +121,103 @@ def check_supplier_part_assign(item: dict, supplier_part: dict) -> int | None:
         raise CliError(f"stock pk {item.get('pk')} was received on a purchase "
                        "order; its supplier part comes from the order line")
     return supplier_part["pk"]
+
+
+def check_held(item: dict):
+    """The item is still ours to work on: not sent, installed, consumed or
+    in production. The server's in_stock flag is not used, as it is also
+    false for stock held in a status such as Quarantined."""
+    where = {"customer": "with a customer", "sales_order": "on a sales order",
+             "belongs_to": "installed in another item",
+             "consumed_by": "consumed by a build", "is_building": "in production"}
+    for key, text in where.items():
+        if item.get(key):
+            raise CliError(f"stock pk {item.get('pk')} is {text}, not in stock")
+
+
+def _check_bulk(item: dict, quantity: float):
+    if item.get("serial"):
+        # The server answers success and changes nothing (1.4.1 source,
+        # 2026-12-22).
+        raise CliError(f"stock pk {item.get('pk')} is serialised; its quantity "
+                       "cannot be changed")
+    if (item.get("part_detail") or {}).get("trackable") and quantity != int(quantity):
+        raise CliError(f"stock pk {item.get('pk')} is a trackable part; quantity "
+                       "must be a whole number")
+
+
+def _allocated(item: dict) -> float:
+    return float(item.get("allocated") or 0)
+
+
+def check_stock_add(item: dict, quantity: float):
+    check_held(item)
+    if quantity <= 0:
+        raise CliError("quantity must be positive")
+    _check_bulk(item, quantity)
+
+
+def check_stock_remove(item: dict, quantity: float) -> float:
+    """Returns the quantity the item is left with."""
+    check_stock_add(item, quantity)
+    held = float(item.get("quantity") or 0)
+    free = held - _allocated(item)
+    if quantity > free:
+        raise CliError(f"stock pk {item.get('pk')} has {free:g} free ({held:g} less "
+                       f"{_allocated(item):g} allocated); cannot remove {quantity:g}")
+    return held - quantity
+
+
+def check_stock_count(item: dict, quantity: float) -> float:
+    check_held(item)
+    if quantity < 0:
+        raise CliError("quantity must not be negative")
+    if item.get("serial"):
+        if quantity != 1:
+            raise CliError(f"stock pk {item.get('pk')} is serialised; it counts as 1. "
+                           "Use stock status for an item that is lost or destroyed")
+        return quantity
+    _check_bulk(item, quantity)
+    if quantity < _allocated(item):
+        raise CliError(f"stock pk {item.get('pk')} has {_allocated(item):g} "
+                       f"allocated; a count of {quantity:g} is below that")
+    return quantity
+
+
+def check_serialise(item: dict, part: dict, serials: list[str]) -> float:
+    """Returns the quantity left on the item once the serials are split off."""
+    check_held(item)
+    if item.get("serial"):
+        raise CliError(f"stock pk {item.get('pk')} is already serialised")
+    check_part_for_stock(part, serialised=True)
+    held = float(item.get("quantity") or 0)
+    free = held - _allocated(item)
+    if len(serials) > free:
+        raise CliError(f"stock pk {item.get('pk')} has {free:g} free; "
+                       f"{len(serials)} serials given")
+    return held - len(serials)
+
+
+def would_delete(item: dict, resulting: float) -> bool:
+    """Whether the server deletes the item when its quantity falls to
+    `resulting` (1.4.1 source, 2026-12-22). A field the record does not
+    carry is read the cautious way."""
+    return (resulting <= 0 and bool(item.get("delete_on_deplete", True))
+            and not item.get("sales_order") and not item.get("installed_items"))
+
+
+def check_deletion(item: dict, resulting: float, allow_delete: bool) -> bool:
+    """True when this change deletes the item and the caller has said so.
+    Refused otherwise: a deletion cannot be undone from the write log."""
+    if not would_delete(item, resulting):
+        return False
+    if not allow_delete:
+        pk = item.get("pk")
+        raise CliError(
+            f"stock pk {pk} has delete_on_deplete set: taking it to zero makes the "
+            "server delete it, and its history, test results and attachments are "
+            "removed with it. Either:\n"
+            "  1. re-run with --allow-delete, to delete the item and its history; or\n"
+            f"  2. first run `stock set pk:{pk} --keep-when-empty --apply`, then "
+            "re-run: the item stays at zero with its history.")
+    return True
