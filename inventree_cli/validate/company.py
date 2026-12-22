@@ -177,3 +177,67 @@ def check_category_create(name: str, description: str | None, parent: int | None
         if like.get(key):
             payload[key] = like[key]
     return payload
+
+
+def check_company_set(company: dict, payload: dict, *, same_name=(), supplier_parts=(),
+                      open_pos=(), open_sos=(), customer_stock=(), maker_parts=()):
+    """Refuse a change that would leave other records wrong. Each list
+    holds what was read for that question."""
+    name = company.get("name")
+    if same_name:
+        raise CliError(f"company {same_name[0].get('name')!r} already exists "
+                       f"(pk {same_name[0].get('pk')})")
+    if payload.get("is_supplier") is False and (supplier_parts or open_pos):
+        raise CliError(f"{name} has supplier parts or open purchase orders; it stays "
+                       "a supplier")
+    if payload.get("is_customer") is False and (open_sos or customer_stock):
+        raise CliError(f"{name} has open sales orders or holds stock; it stays a "
+                       "customer")
+    if payload.get("is_manufacturer") is False and maker_parts:
+        raise CliError(f"{name} has manufacturer parts; it stays a manufacturer")
+
+
+def check_contact_add(company: dict, existing: list[dict], name: str) -> str:
+    n = " ".join((name or "").split())
+    if not n:
+        raise CliError("contact name is empty")
+    for contact in existing:
+        if (contact.get("name") or "").strip().lower() == n.lower():
+            raise CliError(f"{company.get('name')!r} already has a contact "
+                           f"{contact.get('name')!r} (pk {contact.get('pk')})")
+    return n
+
+
+def check_address_set(company: dict, address: dict, payload: dict,
+                      others: list[dict]):
+    """`others` are the company's other addresses."""
+    if "title" in payload:
+        for other in others:
+            if (other.get("title") or "").strip().lower() == payload["title"].lower():
+                raise CliError(f"{company.get('name')!r} already has an address titled "
+                               f"{other.get('title')!r} (pk {other.get('pk')})")
+    if payload.get("primary"):
+        held = [ad for ad in others if ad.get("primary")]
+        if held:
+            raise CliError(f"{company.get('name')!r} already has a primary address "
+                           f"(pk {held[0].get('pk')}); change it in the web UI")
+
+
+def check_supplier_part_set(company: dict, supplier_part: dict, payload: dict,
+                            pending_lines: list[dict]):
+    if "pack_quantity" in payload and pending_lines:
+        # a receipt is converted by the pack quantity in force at the time
+        raise CliError(f"supplier part {supplier_part.get('SKU')!r} has purchase order "
+                       "lines not yet received; its pack quantity would change what "
+                       "they deliver")
+
+
+def check_supplier_price_break(supplier_part: dict, quantity: float, price: float,
+                               existing: list[dict]):
+    if quantity <= 0:
+        raise CliError("quantity must be positive")
+    if price < 0:
+        raise CliError("price must not be negative")
+    if any(float(b.get("quantity") or 0) == quantity for b in existing):
+        raise CliError(f"supplier part {supplier_part.get('SKU')!r} already has a price "
+                       f"break at {quantity:g}")

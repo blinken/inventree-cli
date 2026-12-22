@@ -112,6 +112,8 @@ force a reading. The tool never guesses between two matches.
 | `stock label <ref>…` | with no `--template`, the stock label templates |
 | `company show <ref>` | one company with its addresses and attachments |
 | `company list [--supplier] [--customer]`, `company parts <ref>` | companies; a supplier's parts |
+| `company contacts <ref>`, `company maker-parts <ref>` | a company's contacts; parts it manufactures |
+| `company price-breaks <ref> --supplier-part SP` | a supplier part's price breaks |
 | `po list [--open] [--no-target-date] [--late] [--supplier] [--since]`, `po show <ref>` | purchase orders; one order with lines and attachments |
 | `build list [--since] [--part] [--open] [--late]`, `build show <ref>` | build orders; one build with its outputs |
 | `build lines <ref>`, `build allocations <ref>` | BOM lines with required, allocated and consumed; allocated stock by line |
@@ -150,7 +152,12 @@ Each is a dry run unless `--apply` is given.
 | `part template-set <part> <template> [flags]` | sends only the fields that differ; never renames, since results cite the key |
 | `location create --name N --like <location>` | name unused under the same parent. Copies the parent, type and flags |
 | `location set <ref> [--name] [--description] [--parent] [--type]` | no name clash under the parent; not into its own subtree |
-| `company create --name N [--website] [--email] [--currency]` | name unused. Creates a supplier record |
+| `company create --name N [--supplier] [--customer] [--manufacturer] [--website] [--email] [--currency]` | name unused. A supplier unless a role is given |
+| `company set <ref> [--name] [--website] [--email] [--currency] [--active\|--inactive] [--[no-]supplier] [--[no-]customer] [--[no-]manufacturer]` | name unused; a role is not dropped while supplier parts, open orders, held stock or manufacturer parts depend on it. The description is not settable here |
+| `company contact-add <ref> --name N [--phone] [--email] [--role]` | no contact of that name |
+| `company supplier-part-set <supplier> --supplier-part SP [--description] [--link] [--note] [--pack] [--active\|--inactive]` | the part is that supplier's; pack quantity not changed while order lines await receipt |
+| `company price-break-add <supplier> --supplier-part SP --quantity N --price X` | no break at that quantity |
+| `company address-set <ref> --address PK [--title] [--line1] […] [--primary]` | the address is the company's; title unused; never demotes another primary address |
 | `company part-add <supplier> --part P [--sku S] [--pack Q] [--maker]` | supplier active; part purchaseable; the supplier does not already supply the part or use the SKU. `--maker` records the manufacturer part first |
 | `company address-add <ref> --title T --line1 L --postcode P --city C [--primary]` | no address of that title or at that line and postcode; never demotes an existing primary address |
 | `company attach <ref> <file>` | file exists, not empty, under 50 MB; skipped if that filename is already attached |
@@ -348,6 +355,9 @@ records where the verb has resolved them:
 | `part.related-add` | `part`, `other` |
 | `part.bom-copy` | `part`, `source` |
 | `category.set` | `category` |
+| `company.set`, `company.contact-add` | `company` |
+| `company.price-break-add`, `company.supplier-part-set` | `company`, `supplier_part` |
+| `company.address-set` | `company`, `address` |
 | `ro.create` | `customer` |
 | `ro.add-line` | `ro`, `item` |
 | `ro.add-extra`, `ro.set`, `ro.issue`, `ro.hold`, `ro.complete` | `ro` |
