@@ -75,7 +75,9 @@ refused or not found, 2 API error.
    the server immediately before and after.
 
 All of this happens in one function, `Client.write()`, which accepts
-POST and PATCH and nothing else. A write that changes nothing is
+POST and PATCH and nothing else. The one POST outside it is `barcode
+scan`, a lookup that changes no record and needs no `--apply`; a server
+set to keep scan results will record it. A write that changes nothing is
 reported as "no change" and not sent. A field is replaced, never
 cleared. To reverse a wrong write, read `before` in the log and put it
 back by hand.
@@ -121,6 +123,8 @@ force a reading. The tool never guesses between two matches.
 | `location list [--search]`, `location show <ref>`, `project list [--search]` | stock locations; project codes |
 | `<noun> attachments <ref>` | files and links on a `part`, `stock` item, `company`, `po`, `so`, `ro` or `build` |
 | `attachment get <pk> [-o FILE]` | saves one of those files. Needs `--apply`; never overwrites |
+| `barcode scan <code>` | the record a barcode identifies |
+| `tag list [--kind K] [--search]`, `tag show <kind> <ref>` | tags in use; the tags on a record |
 
 ## Write verbs
 
@@ -193,6 +197,17 @@ Each is a dry run unless `--apply` is given.
 `--batch` is for your own code and `--lot` for the maker's marking. Both
 go in InvenTree's one batch field. They are separate flags so that a site
 policy can hold each to its own format.
+
+### Notes, tags and barcodes
+
+A `<kind>` is `part`, `stock`, `location`, `company`, `po`, `so`, `ro`
+or `build`.
+
+| Command | Checked before sending |
+|---|---|
+| `part set-notes <ref> --notes "…"`, and the same for `po`, `so`, `ro` | not empty; replaces the notes |
+| `tag add <kind> <ref> <tag>…` | the record's current tags are kept; one already there is not repeated |
+| `barcode link <kind> <ref> <code>` | the record has no custom barcode; the code identifies no other record. Not for companies |
 
 ### Labels and report PDFs
 
@@ -297,7 +312,7 @@ the item back.
 ## What it does not do
 
 There is no delete, cancel or un-send, no completing an order or build
-short, and no removing a shipment. Those are decisions, and they stay in
+short, and no removing a shipment, tag or barcode. Those are decisions, and they stay in
 the web UI. There is no sales-order auto-allocation, because the server's
 also picks stock that is not OK.
 
@@ -373,6 +388,9 @@ records where the verb has resolved them:
 | `so.pdf` | `so`, and `shipment` with `--shipment` |
 | `ro.pdf` | `ro` |
 | `build.pdf` | `build` |
+| `part.set-notes`, `po.set-notes`, `so.set-notes`, `ro.set-notes`, `build.set-notes` | `part`, `po`, `so`, `ro`, `build` |
+| `stock.set-notes` | `item` |
+| `tag.add`, `barcode.link` | `record`; `args.kind` says what it is |
 | `company.set`, `company.contact-add` | `company` |
 | `company.price-break-add`, `company.supplier-part-set` | `company`, `supplier_part` |
 | `company.address-set` | `company`, `address` |

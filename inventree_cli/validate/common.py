@@ -75,6 +75,46 @@ def check_notes(current: str | None, new: str) -> str | None:
     return text
 
 
+def check_barcode_link(record: dict, label: str, model: str, found: dict | None) -> bool:
+    """False when the code already identifies the record. The server
+    replaces a record's custom barcode without saying so, so a record
+    that has one is refused."""
+    if found and found.get("plugin") == "InvenTreeBarcode":
+        hits = {k: v["pk"] for k, v in found.items()
+                if isinstance(v, dict) and v.get("pk") is not None}
+        if hits.get(model) == record.get("pk"):
+            return False
+        raise CliError("that barcode already identifies "
+                       + ", ".join(f"{k} pk {v}" for k, v in hits.items()))
+    if "barcode_hash" not in record:
+        raise CliError(f"the server does not say whether {label} has a barcode; "
+                       "linking could replace one")
+    if record["barcode_hash"]:
+        raise CliError(f"{label} already has a custom barcode, which linking would "
+                       "replace; unlink it in the web UI first")
+    return True
+
+
+def check_tag_add(record: dict, label: str, tags: list[str]) -> list[str] | None:
+    """The record's tags with the new ones added, or None when it has them
+    all. The server replaces the whole set, so the current one must be
+    known."""
+    current = record.get("tags")
+    if current is None:
+        raise CliError(f"the server did not return the tags of {label}; adding one "
+                       "could remove the rest")
+    have = {t.lower() for t in current}
+    new = []
+    for tag in tags:
+        t = " ".join(tag.split())
+        if not t:
+            raise CliError("a tag is empty")
+        if t.lower() not in have:
+            new.append(t)
+            have.add(t.lower())
+    return [*current, *new] if new else None
+
+
 def check_location(loc: dict):
     if loc.get("structural"):
         raise CliError(f"location {loc.get('pathstring') or loc.get('name')} "

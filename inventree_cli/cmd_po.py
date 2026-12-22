@@ -83,6 +83,7 @@ def register(sub, flags):
     x = s.add_parser("complete", parents=[flags], help="Placed -> Complete when fully received (write)")
     x.add_argument("ref")
     common.attachments_parser(s, flags)
+    common.notes_parser(s, flags)
     x = s.add_parser("attach", parents=[flags],
                      help="upload a supplier document to an order (write)")
     x.add_argument("ref")
@@ -335,6 +336,11 @@ def attach(c, a):
     common.attach(c, a, "purchaseorder", po["pk"], _label(po), po["reference"])
 
 
+def set_notes(c, a):
+    po = resolve.po(c, a.ref)
+    common.set_notes(c, a, f"order/po/{po['pk']}/", f"PO {po['reference']}", {"po": po})
+
+
 def attachments(c, a):
     po = resolve.po(c, a.ref)
     common.attachments(c, a, "purchaseorder", po["pk"], _label(po))
@@ -427,6 +433,7 @@ VERBS = {
     "complete": complete,
     "attach": attach,
     "attachments": attachments,
+    "set-notes": set_notes,
     "receive": receive,
     "hold": hold,
     "set-extra": set_extra,

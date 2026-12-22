@@ -42,11 +42,14 @@ class FakeClient(Client):
         return self._answer(url, params, None)
 
     def get_or_none(self, url):
-        return self.data.get(url)
+        return self._answer(url, {}, None)
 
     def list(self, url, limit=200, **params):
         self.lists.append((url, params))
         return self._answer(url, params, [])
+
+    def scan(self, barcode):
+        return self._answer("barcode/", {"barcode": barcode}, None)
 
     def options(self, url):
         return {"actions": {"POST": {"reference": {"default": "NEXT-1"}}}}

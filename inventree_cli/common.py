@@ -2,10 +2,68 @@
 
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
-from . import CliError, validate
+from . import CliError, resolve, validate
 from .output import emit_json, table
+
+
+@dataclass(frozen=True)
+class Kind:
+    """A record type named on the command line, for the verbs that apply
+    to several."""
+
+    find: Callable
+    url: str
+    model: str  # the server's name for it
+    barcode: bool = True
+
+
+KINDS = {
+    "part": Kind(resolve.part, "part/{}/", "part"),
+    "stock": Kind(resolve.stock, "stock/{}/", "stockitem"),
+    "location": Kind(resolve.location, "stock/location/{}/", "stocklocation"),
+    "company": Kind(resolve.company, "company/{}/", "company", barcode=False),
+    "po": Kind(resolve.po, "order/po/{}/", "purchaseorder"),
+    "so": Kind(resolve.so, "order/so/{}/", "salesorder"),
+    "ro": Kind(resolve.ro, "order/ro/{}/", "returnorder"),
+    "build": Kind(resolve.build, "build/{}/", "build"),
+}
+
+
+def lookup(c, kind: str, ref: str) -> tuple[Kind, str, str]:
+    """The kind, the record's URL and a label for it."""
+    k = KINDS[kind]
+    record = k.find(c, ref)
+    return k, k.url.format(record["pk"]), describe(kind, record)
+
+
+def describe(kind: str, record: dict) -> str:
+    what = next((record[f] for f in ("reference", "pathstring", "full_name", "name", "SKU",
+                                     "serial") if record.get(f)), None)
+    return f"{kind} {what} (pk {record['pk']})" if what else f"{kind} pk {record['pk']}"
+
+
+def set_notes(c, a, url: str, label: str, context: dict):
+    """Replace a record's notes. The record is read from its own URL: the
+    server leaves notes out of a list, which is how most references are
+    resolved (read from 1.4.1 source 2026-12-22)."""
+    current = c.get(url).get("notes")
+    text = validate.check_notes(current, a.notes)
+    if text is None:
+        print(f"no change: {label} notes already read as given")
+        return
+    print(f"current: {current or ''}")
+    c.write("PATCH", url, {"notes": text}, target=f"{label}: notes replaced",
+            record_url=url, context=context)
+
+
+def notes_parser(s, flags):
+    x = s.add_parser("set-notes", parents=[flags], help="replace the notes (write)")
+    x.add_argument("ref")
+    x.add_argument("--notes", required=True)
 
 
 def attach(c, a, model_type: str, pk: int, target: str, name_in_skip: str | None = None):

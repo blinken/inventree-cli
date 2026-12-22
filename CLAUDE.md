@@ -21,7 +21,9 @@ These are guarantees to users. Do not weaken one without being asked to.
 - **Dry run by default.** Nothing changes without `--apply`, including
   local side effects such as saving or printing a file.
 - **One write path.** Every POST and PATCH goes through `Client.write()`.
-  Never call `api.request`, `post` or `patch` from a command module.
+  Never call `api.request`, `post` or `patch` from a command module. The
+  one exception is `Client.scan()`, a barcode lookup the server takes by
+  POST.
 - **No delete.** No delete, cancel, un-send or other destructive verb, and
   no completing something short. Those belong in the web UI.
 - **Check before sending.** Read the server's current state and refuse,
@@ -75,8 +77,10 @@ comments, help text, commit messages and this file.
 | `inventree_cli/testing.py` | `FakeClient`, `run`, `refused`; public, for testing a policy offline |
 | `inventree_cli/cmd_part.py` | `part`: show, list, create, fields and flags, BOM, parameters, pricing, test templates |
 | `inventree_cli/cmd_category.py` | `category`: part categories |
-| `inventree_cli/common.py` | steps several nouns share: attachments, labels, report PDFs, holds |
+| `inventree_cli/common.py` | steps several nouns share: record kinds, attachments, notes, labels, report PDFs, holds |
 | `inventree_cli/cmd_attachment.py` | `attachment`: save an attached file |
+| `inventree_cli/cmd_barcode.py` | `barcode`: scan and link |
+| `inventree_cli/cmd_tag.py` | `tag`: list, show, add |
 | `inventree_cli/cmd_stock/` | `stock`: `read`, `quantity`, `fields`, `structure`, `labels`; `shared` holds columns and the item's description |
 | `inventree_cli/cmd_test.py` | `test`: add a test result |
 | `inventree_cli/cmd_company.py` | `company`: show, list, create, supplier parts, addresses, attachments |
@@ -90,6 +94,7 @@ comments, help text, commit messages and this file.
 | `tests/test_attachments.py` | attachment verbs and downloads |
 | `tests/test_cmd_so.py` | sales order verbs: wiring and requests, against a stub |
 | `tests/test_config.py` | configuration from the environment |
+| `tests/test_records.py` | barcodes, tags and notes |
 | `tests/test_render.py` | labels and report PDFs |
 | `tests/test_policy.py` | what a policy is told; where policy or defaults change behaviour |
 | `tests/test_shipments.py` | shipment life cycle, order completion, concessions |

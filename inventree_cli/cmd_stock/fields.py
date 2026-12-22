@@ -82,14 +82,7 @@ def set_batch(c, a):
 
 def set_notes(c, a):
     item = resolve.stock(c, a.ref)
-    text = validate.check_notes(item.get("notes"), a.notes)
-    if text is None:
-        print(f"no change: {label_of(item)} notes already read as given")
-        return
-    print(f"current: {item.get('notes') or ''}")
-    c.write("PATCH", f"stock/{item['pk']}/", {"notes": text},
-            target=f"{label_of(item)}: notes replaced",
-            record_url=f"stock/{item['pk']}/")
+    common_steps.set_notes(c, a, f"stock/{item['pk']}/", label_of(item), {"item": item})
 
 
 def set_supplier_part(c, a):

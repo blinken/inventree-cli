@@ -25,7 +25,9 @@ def check_query(url: str, params: dict):
     query = url.partition("?")[2]
     names = set(params) | {p.split("=")[0] for p in query.split("&") if p}
     # pagination and detail switches are accepted beyond what is published
-    unknown = {n for n in names - set(known) - {"limit", "offset", "ordering", "search"}
+    # tags=true is published only for parts, but every serializer with a
+    # tags field honours it (read from 1.4.1 source 2026-12-22)
+    unknown = {n for n in names - set(known) - {"limit", "offset", "ordering", "search", "tags"}
                if not n.endswith("_detail")}
     assert not unknown, f"{key} has no filter {sorted(unknown)}"
 
@@ -46,6 +48,11 @@ def check_body(method: str, url: str, payload: dict, fields: dict | None = None)
 @pytest.fixture(autouse=True)
 def hold_to_the_schema(monkeypatch):
     real_list, real_get, real_write = FakeClient.list, FakeClient.get, FakeClient.write
+    real_scan = FakeClient.scan
+
+    def scan(self, barcode):
+        check_body("POST", "barcode/", {"barcode": barcode})
+        return real_scan(self, barcode)
 
     def list_(self, url, limit=200, **params):
         check_query(url, params)
@@ -65,3 +72,4 @@ def hold_to_the_schema(monkeypatch):
     monkeypatch.setattr(FakeClient, "list", list_)
     monkeypatch.setattr(FakeClient, "get", get)
     monkeypatch.setattr(FakeClient, "write", write)
+    monkeypatch.setattr(FakeClient, "scan", scan)

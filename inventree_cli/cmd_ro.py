@@ -64,6 +64,7 @@ def register(sub, flags):
     x.add_argument("ref")
     common.attach_parser(x)
     common.attachments_parser(s, flags)
+    common.notes_parser(s, flags)
     x = s.add_parser("pdf", parents=[flags], help="save the order PDF (write)")
     x.add_argument("ref")
     common.pdf_parser(x)
@@ -224,6 +225,11 @@ def pdf(c, a):
                f"ReturnOrder-{ro['reference']}", {"ro": ro})
 
 
+def set_notes(c, a):
+    ro = resolve.ro(c, a.ref)
+    common.set_notes(c, a, f"order/ro/{ro['pk']}/", f"RO {ro['reference']}", {"ro": ro})
+
+
 def attachments(c, a):
     ro = resolve.ro(c, a.ref)
     common.attachments(c, a, "returnorder", ro["pk"], f"RO {ro['reference']}")
@@ -237,5 +243,6 @@ def attach(c, a):
 VERBS = {
     "list": list_, "show": show, "create": create, "add-line": add_line,
     "add-extra": add_extra, "set": set_, "issue": issue, "hold": hold,
-    "receive": receive, "complete": complete, "attach": attach, "attachments": attachments, "pdf": pdf,
+    "receive": receive, "complete": complete, "attach": attach, "attachments": attachments,
+    "set-notes": set_notes, "pdf": pdf,
 }

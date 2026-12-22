@@ -119,6 +119,7 @@ def register(sub, common):
     x.add_argument("ref")
     common_steps.attach_parser(x)
     common_steps.attachments_parser(s, common)
+    common_steps.notes_parser(s, common)
     x = s.add_parser("pdf", parents=[common],
                      help="save the order PDF, or a shipment's packing list (write)")
     x.add_argument("ref")
@@ -394,7 +395,8 @@ def shipment_notes(c, a):
     if len(ships) != 1:
         raise CliError(f"{so['reference']} has {len(ships)} shipment(s) with "
                        f"reference {a.shipment!r}")
-    sh = ships[0]
+    # read from its own URL: a list of shipments leaves notes out
+    sh = c.get(f"order/so/shipment/{ships[0]['pk']}/")
     text = validate.check_shipment_notes(so, sh, a.notes)
     if text is None:
         print("no change: the shipment notes already read as given")
@@ -507,6 +509,11 @@ def pdf(c, a):
                      {"so": so, "shipment": sh})
 
 
+def set_notes(c, a):
+    so = resolve.so(c, a.ref)
+    common_steps.set_notes(c, a, f"order/so/{so['pk']}/", f"SO {so['reference']}", {"so": so})
+
+
 def attachments(c, a):
     so = resolve.so(c, a.ref)
     common_steps.attachments(c, a, "salesorder", so["pk"], f"SO {so['reference']}")
@@ -537,5 +544,6 @@ VERBS = {
     "shipment-add": shipment_add,
     "attach": attach,
     "attachments": attachments,
+    "set-notes": set_notes,
     "pdf": pdf,
 }

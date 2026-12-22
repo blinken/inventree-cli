@@ -181,14 +181,7 @@ def list_(c, a):
 
 def set_notes(c, a):
     b = resolve.build(c, a.ref)
-    text = validate.check_notes(b.get("notes"), a.notes)
-    if text is None:
-        print(f"no change: {b['reference']} notes already read as given")
-        return
-    print(f"current: {b.get('notes') or ''}")
-    c.write("PATCH", f"build/{b['pk']}/", {"notes": text},
-            target=f"build {b['reference']}: notes replaced",
-            record_url=f"build/{b['pk']}/")
+    common_steps.set_notes(c, a, f"build/{b['pk']}/", f"build {b['reference']}", {"build": b})
 
 
 def create(c, a):

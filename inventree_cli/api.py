@@ -55,6 +55,14 @@ def _download_elsewhere(url: str, destination: Path):
         raise ApiError(f"download {where}: {type(e).__name__}")
 
 
+def _no_match(e: Exception) -> bool:
+    try:
+        body = json.loads(_detail(e).get("body", ""))
+        return "barcode_hash" in body and body.get("plugin") in (None, "None")
+    except (ValueError, TypeError):
+        return False
+
+
 def connect(config: Config) -> InvenTreeAPI:
     """The library's own connection test asks for api/ without the token.
     The server throttles anonymous requests hard (20 a minute by default),
@@ -123,6 +131,20 @@ class Client:
                   f"(raise --limit)", file=sys.stderr)
         return out[:limit]
 
+    def scan(self, barcode: str) -> dict | None:
+        """What a barcode identifies, or None. The server takes the lookup
+        by POST but changes no record, so it is not a write() and needs no
+        --apply. A server set to keep scan results records the scan."""
+        try:
+            return self.api.request("barcode/", method="POST", json={"barcode": barcode},
+                                    params={"format": "json"}).json()
+        except requests.exceptions.HTTPError as e:
+            if _status(e) == 400 and _no_match(e):
+                return None
+            raise ApiError(f"POST barcode/: {_body(e)}")
+        except Exception as e:
+            raise ApiError(f"POST barcode/: {e}")
+
     def download(self, url: str, destination: Path):
         target = urlsplit(url)
         if target.netloc and target[:2] != urlsplit(self.config.server)[:2]:
@@ -130,7 +152,7 @@ class Client:
         try:
             ok = self.api.downloadFile(url, str(destination), overwrite=True)
         except Exception as e:
-            raise ApiError(f"download {url}: {e}")
+            raise ApiError(f"download {url}: {_body(e)}")
         if not ok:
             raise ApiError(f"download {url}: failed")
 
@@ -250,7 +272,8 @@ class Client:
         except requests.exceptions.HTTPError as e:
             if _status(e) == 404:
                 return {"deleted": True}
-            return {"refetch_failed": str(e)}
+            # not str(e): the library's detail holds the request headers
+            return {"refetch_failed": _body(e)}
         except Exception as e:
             return {"refetch_failed": str(e)}
 
