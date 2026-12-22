@@ -148,6 +148,13 @@ def check_trackable_spread(assembly: dict, components: list[str]):
                        "--trackable --apply` first")
 
 
+def check_stocktake_enabled(value):
+    """The setting is off by default, and the server still answers success."""
+    if str(value).lower() == "false":
+        raise CliError("stocktake is turned off on this server (STOCKTAKE_ENABLE); it "
+                       "would accept the request and record nothing")
+
+
 def check_bom_add(assembly: dict, sub: dict, quantity: float, note: str,
                   existing: list[dict]) -> dict:
     """Payload for one new BOM line. `existing` are the assembly's BOM
@@ -396,7 +403,11 @@ def check_bom_copy(target: dict, source: dict, target_bom: list[dict],
     if target.get("pk") == source.get("pk"):
         raise CliError("a BOM is not copied onto itself")
     if not source_bom:
-        raise CliError(f"part {source.get('name')} has no BOM to copy")
+        raise CliError(f"part {source.get('name')} has no BOM lines of its own to copy")
+    if not target.get("trackable"):
+        details = [line.get("sub_part_detail") or {} for line in source_bom]
+        check_trackable_spread(target, [d.get("name") for d in details
+                                        if d.get("trackable")])
     have = {line.get("sub_part") for line in target_bom}
     clash = sorted(str(line.get("sub_part")) for line in source_bom
                    if line.get("sub_part") in have)

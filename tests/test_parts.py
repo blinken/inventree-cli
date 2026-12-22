@@ -96,8 +96,43 @@ def test_bom_copy_never_removes(parts):
         "part.bom-copy", "POST", "part/248/bom-copy/",
         {"part": 249, "remove_existing": False, "include_inherited": False,
          "skip_invalid": False, "copy_substitutes": True})
+    def both(part, **_):
+        return [LINE] if part == 248 else bom(part)
     assert refusal("part", "bom-copy", "WIDGET", "--from", "OTHER",
-                   data={"bom/": [LINE]}) == "already on the BOM of WIDGET: part(s) 9"
+                   data={"bom/": both}) == "already on the BOM of WIDGET: part(s) 9"
+
+
+def test_bom_copy_takes_only_the_sources_own_lines(parts):
+    parts(OTHER={**PART, "pk": 249, "name": "OTHER"})
+    inherited = [{"pk": 2, "part": 1, "sub_part": 9, "inherited": True}]
+
+    def bom(part, **_):
+        return inherited if part == 249 else []
+    assert refusal("part", "bom-copy", "WIDGET", "--from", "OTHER",
+                   data={"bom/": bom}) == "part OTHER has no BOM lines of its own to copy"
+
+
+def test_bom_copy_does_not_make_the_target_trackable(parts):
+    parts(OTHER={**PART, "pk": 249, "name": "OTHER"})
+
+    def bom(part, **_):
+        return [{"pk": 1, "part": 249, "sub_part": 9,
+                 "sub_part_detail": {"name": "CHIP", "trackable": True}}
+                ] if part == 249 else []
+    assert refusal("part", "bom-copy", "WIDGET", "--from", "OTHER",
+                   data={"bom/": bom}) == (
+        "CHIP: trackable, so the server would make WIDGET trackable too, and every "
+        "assembly using it. Run `part set pk:248 --trackable --apply` first")
+    parts(WIDGET={**PART, "trackable": True})
+    assert sent("part", "bom-copy", "WIDGET", "--from", "OTHER",
+                data={"bom/": bom})[2] == "part/248/bom-copy/"
+
+
+def test_stocktake_needs_the_server_to_record_it():
+    off = {"settings/global/STOCKTAKE_ENABLE/": {"value": "False"}}
+    assert refusal("part", "stocktake", "WIDGET", data=off) == (
+        "stocktake is turned off on this server (STOCKTAKE_ENABLE); it would accept "
+        "the request and record nothing")
 
 
 def test_substitute_and_related(parts):

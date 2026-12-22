@@ -43,6 +43,17 @@ def test_receive_quarantines_by_default():
                    data=data) == "line 11 was received on 2026-12-01"
 
 
+@pytest.mark.parametrize("item, line, message", [
+    ({**ITEM, "customer": None}, LINE,
+     "stock pk 863 is no longer with the customer of RMA-0004"),
+    (ITEM, {**LINE, "quantity": 3.0}, "stock pk 863 holds 1; line 11 returns 3"),
+])
+def test_receive_takes_only_stock_still_out(item, line, message):
+    data = {"order/ro-line/": [line], "stock/863/": item}
+    assert refusal("ro", "receive", "4", "--line", "11", "--location", "Shelf",
+                   data=data) == message
+
+
 def test_complete_needs_every_line_back(records):
     assert refusal("ro", "complete", "4", data={"order/ro-line/": [LINE]}) == (
         "line(s) 11 not received; receive them, or complete in the web UI")

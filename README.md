@@ -147,12 +147,12 @@ Each is a dry run unless `--apply` is given.
 | `part bom-add <assembly> --part P --quantity N [--note]` | assembly active and not locked; component active, flagged component, not already on the BOM, not the assembly itself; a trackable component needs a trackable assembly |
 | `part bom-set <assembly> --line L [--quantity] [--note] [--reference] [--optional\|--not-optional]` | assembly not locked; the line is its own, not inherited |
 | `part substitute-add <assembly> --line L --substitute P` | as above; substitute active, a component, not already listed |
-| `part bom-copy <assembly> --from <assembly>` | target not locked; no component in common. Nothing on the target is removed |
+| `part bom-copy <assembly> --from <assembly>` | target not locked; no component in common; a trackable component needs a trackable target. Copies the source's own lines, not inherited ones. Nothing on the target is removed |
 | `part bom-validate <assembly>` | not locked, has a BOM; records it as checked by the token's user |
 | `part related-add <ref> --other P` | not already related |
 | `part price-break-add <ref> --kind sale\|internal --quantity N --price X` | no break at that quantity; a sale price needs a salable part |
 | `part param-template-add --name N [--units] [--choices a,b] [--checkbox]` | name unused |
-| `part stocktake <ref>` | part active; one entry a day |
+| `part stocktake <ref>` | part active; one entry a day; stocktake turned on in the server settings |
 | `part set-description <ref> --description "…"` | not empty, 250 characters at most |
 | `part set-ipn <ref> --ipn X` | the part has no IPN yet; no other part uses it |
 | `part param-set <ref> --name N --value V` | the parameter template exists; creates or replaces |
@@ -248,7 +248,7 @@ the record, so they are writes. `--apply` saves the PDF.
 | `ro add-line <ref> --item S [--quantity N]` | order open; the stock is with its customer and not already on the order |
 | `ro add-extra <ref> --reference "…" --quantity N`, `ro set <ref> […]` | order open |
 | `ro issue <ref>`, `ro hold <ref>` | state allows it; issue needs a line |
-| `ro receive <ref> --line PK --location L [--status S]` | order In Progress; line not yet received. The stock arrives Quarantined unless `--status` says otherwise |
+| `ro receive <ref> --line PK --location L [--status S]` | order In Progress; line not yet received; the stock still with the customer and enough of it. The stock arrives Quarantined unless `--status` says otherwise |
 | `ro complete <ref>` | every line received |
 | `ro attach <ref> <file>` | as `company attach` |
 

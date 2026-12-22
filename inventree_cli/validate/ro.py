@@ -1,7 +1,7 @@
 """Return orders."""
 
 from .. import CliError
-from .common import check_price, check_status
+from .common import check_price, check_status, exact
 
 RO_STATUS = {10: "Pending", 20: "In Progress", 25: "On Hold", 30: "Complete",
              40: "Cancelled"}
@@ -40,12 +40,21 @@ def check_ro_issue(ro: dict, lines: list[dict]):
         raise CliError(f"return order {ro.get('reference')} has no lines")
 
 
-def check_ro_receive(ro: dict, line: dict):
+def check_ro_receive(ro: dict, line: dict, item: dict):
+    """The server moves whatever the line points at, wherever it has got to
+    since the line was added."""
     check_status(ro, {20}, RO_STATUS, "return order", "receiving")
     if line.get("order") != ro.get("pk"):
         raise CliError(f"line {line.get('pk')} is not on {ro.get('reference')}")
     if line.get("received_date"):
         raise CliError(f"line {line.get('pk')} was received on {line['received_date']}")
+    if item.get("customer") != ro.get("customer"):
+        raise CliError(f"stock pk {item.get('pk')} is no longer with the customer of "
+                       f"{ro.get('reference')}")
+    held, due = exact(item.get("quantity")), exact(line.get("quantity"))
+    if held < due:
+        raise CliError(f"stock pk {item.get('pk')} holds {held:g}; line {line.get('pk')} "
+                       f"returns {due:g}")
 
 
 def check_ro_complete(ro: dict, lines: list[dict]):

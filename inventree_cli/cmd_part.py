@@ -546,7 +546,10 @@ def bom_copy(c, a):
     target = resolve.part(c, a.ref)
     source = resolve.part(c, a.source)
     mine = c.list("bom/", limit=1000, part=target["pk"])
-    theirs = c.list("bom/", limit=1000, part=source["pk"])
+    # Inherited lines are listed too, but only the source's own are copied
+    theirs = [line for line in c.list("bom/", limit=1000, part=source["pk"],
+                                      sub_part_detail=True)
+              if line.get("part") == source["pk"]]
     payload = validate.check_bom_copy(target, source, mine, theirs)
     c.write("POST", f"part/{target['pk']}/bom-copy/", payload,
             target=f"BOM of {target['pk']} {target.get('name')}: add "
@@ -598,6 +601,8 @@ def stocktake(c, a):
     p = resolve.part(c, a.ref)
     if not p.get("active"):
         raise CliError(f"part {p.get('name')} is inactive; the server skips it")
+    setting = c.get_or_none("settings/global/STOCKTAKE_ENABLE/") or {}
+    validate.check_stocktake_enabled(setting.get("value"))
     today = dt.date.today().isoformat()
     if any((r.get("date") or "") >= today
            for r in c.list("part/stocktake/", limit=200, part=p["pk"])):

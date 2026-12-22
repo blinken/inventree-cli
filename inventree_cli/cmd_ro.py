@@ -204,11 +204,11 @@ def receive(c, a):
     if not hits:
         raise CliError(f"line {a.line} is not on {ro['reference']}")
     line = hits[0]
-    validate.check_ro_receive(ro, line)
+    item = c.get(f"stock/{line['item']}/")
+    validate.check_ro_receive(ro, line, item)
     loc = resolve.location(c, a.location)
     validate.check_location(loc)
     status = common.stock_status_code(c, a.status)
-    item = c.get(f"stock/{line['item']}/")
     c.write("POST", f"order/ro/{ro['pk']}/receive/",
             {"items": [{"item": line["pk"], "status": status}], "location": loc["pk"],
              "note": a.notes},
