@@ -217,9 +217,9 @@ def add_line(c, a):
                "purchase_price": a.price,
                "purchase_price_currency": a.currency or c.config.currency,
                "notes": a.notes,
-               # else the server replaces the price from the supplier's price
-               # breaks, or adds the quantity to a like line and drops this
-               # price and note (1.4.1 source, 2026-12-22)
+               # else the server adds the quantity to a like line and drops
+               # this price and note. Repricing is off by default on a new
+               # line, unlike a PATCH (1.4.1 source, 2026-12-22)
                "auto_pricing": False, "merge_items": False}
     if not payload["purchase_price_currency"]:
         del payload["purchase_price_currency"]
@@ -259,7 +259,7 @@ def set_(c, a):
     for key in payload:
         print(f"current: {key} = {po.get(key)!r}")
     c.write("PATCH", f"order/po/{po['pk']}/", payload, target=_label(po),
-            record_url=f"order/po/{po['pk']}/")
+            record_url=f"order/po/{po['pk']}/", context={"po": po})
 
 
 def set_line(c, a):
@@ -278,7 +278,8 @@ def set_line(c, a):
     payload = {"order": po["pk"], "part": line["part"], "auto_pricing": False, **payload}
     c.write("PATCH", f"order/po-line/{line['pk']}/", payload,
             target=f"{_label(po)}: line {line['pk']} {line.get('sku')}",
-            record_url=f"order/po-line/{line['pk']}/")
+            record_url=f"order/po-line/{line['pk']}/",
+            context={"po": po, "line": line})
 
 
 def issue(c, a):

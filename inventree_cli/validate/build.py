@@ -24,6 +24,19 @@ def check_build_output(build: dict, output: dict):
                        f"incomplete output of build {build.get('reference')}")
 
 
+def check_auto_allocate(candidates: list[dict]):
+    """The server takes anything it counts as available, which includes
+    Attention, Damaged and Returned stock, and does so in a background task,
+    so it is checked beforehand (1.4.1 source, 2026-12-22)."""
+    bad = [s for s in candidates if s.get("status") != 10
+           and exact(s.get("quantity")) > exact(s.get("allocated"))]
+    if bad:
+        held = ", ".join(f"pk {s.get('pk')} ({s.get('status_text')})" for s in bad)
+        raise CliError(f"auto-allocation could take stock that is not OK: {held}. "
+                       "Allocate those lines with `build allocate` first, or give "
+                       "--location where there is none")
+
+
 def check_build_allocate(build: dict, line: dict, item: dict, quantity: float | None,
                          output: dict | None, bom_item: dict) -> float:
     """Returns the quantity to allocate after checking the line, the stock

@@ -53,7 +53,10 @@ def register(sub, flags):
         x = s.add_parser(verb, parents=[flags], help=f"{text} (write)")
         x.add_argument("ref")
     x = s.add_parser("receive", parents=[flags],
-                     help="receive one line back into stock (write)")
+                     help="receive a return order line back into stock; with no order "
+                          "use `stock return` (write)")
+    x.description = "Receive a return order line back into stock. With no order use " \
+                    "`stock return`."
     x.add_argument("ref")
     x.add_argument("--line", required=True, type=int, help="line pk")
     x.add_argument("--location", required=True, help="pk, name or path")
@@ -217,7 +220,7 @@ def receive(c, a):
                    f"status {a.status.strip().lower()}",
             record_url=f"stock/{item['pk']}/",
             created=lambda: c.list("stock/", limit=1000, ancestor=item["pk"]),
-            context={"ro": ro, "line": line, "item": item})
+            context={"ro": ro, "line": line, "item": item, "location": loc})
 
 
 def pdf(c, a):

@@ -26,7 +26,10 @@ def register(s, common):
     x.add_argument("ref")
     x.add_argument("--part", required=True, help="pk, IPN or name")
     x = s.add_parser("return", parents=[common],
-                     help="bring back stock from a customer or a build (write)")
+                     help="bring back stock from a customer or a build; against a "
+                          "return order use `ro receive` (write)")
+    x.description = "Bring back stock from a customer or a build with no order. Against " \
+                    "a return order use `ro receive`, which records the receipt."
     x.add_argument("ref")
     x.add_argument("--location", required=True, help="pk, name or path")
     x.add_argument("--quantity", type=float, help="default: all of it")
@@ -117,7 +120,7 @@ def return_(c, a):
             target=f"{label_of(item)}: {quantity:g} returned to {_place(loc)}",
             record_url=f"stock/{item['pk']}/",
             created=lambda: c.list("stock/", limit=1000, ancestor=item["pk"]),
-            context={"item": item})
+            context={"item": item, "location": loc})
 
 
 VERBS = {

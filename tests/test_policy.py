@@ -54,6 +54,11 @@ ALLOCATION = {"pk": 100, "item": 863, "serial": "A-7", "quantity": 1,
 RECEIVING = {"order/po-line/": [PO_LINE], "company/part/314/": {"pk": 314, "part": 248},
              "part/248/": WIDGET}
 
+RO = {"pk": 4, "reference": "RMA-0004", "status": 20, "customer": 97}
+RO_LINE = {"pk": 11, "order": 4, "item": 863, "quantity": 1, "received_date": None}
+LOOSE = {"pk": 5, "serial": None, "part": 248, "quantity": 10.0, "allocated": 0,
+         "in_stock": True, "status": 10, "batch": ""}
+
 # event, command line, records resolved, server answers, context keys passed
 WRITES = [
     ("po.create", ["po", "create", "--supplier", "Contoso"],
@@ -90,6 +95,25 @@ WRITES = [
      {"part": WIDGET}, {"parameter/template/": [{"pk": 8, "name": "Colour"}]}, ["part"]),
     ("project.create", ["project", "create", "--code", "P-1", "--description", "d"],
      {}, {}, []),
+    ("po.set", ["po", "set", "51", "--description", "d"], {"po": PO}, {}, ["po"]),
+    ("po.set-line", ["po", "set-line", "51", "--line", "65", "--notes", "n"],
+     {"po": PO}, {"order/po-line/": [PO_LINE]}, ["line", "po"]),
+    ("ro.receive", ["ro", "receive", "4", "--line", "11", "--location", "Shelf"],
+     {"ro": RO, "location": SHELF},
+     {"order/ro-line/": [RO_LINE], "stock/863/": {**ITEM, "customer": 97, "quantity": 1}},
+     ["item", "line", "location", "ro"]),
+    ("stock.return", ["stock", "return", "A-7", "--location", "Shelf", "--notes", "n"],
+     {"stock": {**ITEM, "customer": 97, "quantity": 1}, "location": SHELF}, {},
+     ["item", "location"]),
+    ("stock.count", ["stock", "count", "5", "--quantity", "3"],
+     {"stock": LOOSE}, {}, ["item"]),
+    ("stock.count", ["stock", "count", "5", "--quantity", "3", "--location", "Shelf"],
+     {"stock": LOOSE, "location": SHELF}, {}, ["item", "location"]),
+    ("build.scrap-outputs", ["build", "scrap-outputs", "52", "--outputs", "A-7",
+                             "--location", "Shelf", "--notes", "n"],
+     {"build": {**BUILD, "status": 20}, "location": SHELF,
+      "stock": {**ITEM, "build": 52, "is_building": True, "quantity": 1}}, {},
+     ["build", "location", "outputs"]),
 ]
 
 

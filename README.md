@@ -192,7 +192,7 @@ Each is a dry run unless `--apply` is given.
 | `stock install <ref> --item S [--quantity N]` | item held and OK, its part on the BOM, no more than is unallocated |
 | `stock uninstall <ref> --location L` | item is installed in another |
 | `stock convert <ref> --part P` | P is a variant the item can become; no supplier part |
-| `stock return <ref> --location L [--quantity N] --notes "…"` | item with a customer or consumed by a build; never merged back |
+| `stock return <ref> --location L [--quantity N] --notes "…"` | item with a customer or consumed by a build; never merged back. Against a return order use `ro receive` |
 | `stock attach <ref> <file>` | as `company attach` |
 | `stock label <ref>… --template T [--printer Q] [-o FILE]` | template enabled and matched exactly; printer an existing CUPS queue. The server renders the PDF; `--apply` saves it and prints it if a printer is named |
 | `test add <ref> <template> --pass\|--fail [--value] [--attach F] [--date D] [--again]` | template belongs to the item's part; value and attachment present where the template requires them; refused if a result exists unless `--again` |
@@ -248,7 +248,7 @@ the record, so they are writes. `--apply` saves the PDF.
 | `ro add-line <ref> --item S [--quantity N]` | order open; the stock is with its customer and not already on the order |
 | `ro add-extra <ref> --reference "…" --quantity N`, `ro set <ref> […]` | order open |
 | `ro issue <ref>`, `ro hold <ref>` | state allows it; issue needs a line |
-| `ro receive <ref> --line PK --location L [--status S]` | order In Progress; line not yet received; the stock still with the customer and enough of it. The stock arrives Quarantined unless `--status` says otherwise |
+| `ro receive <ref> --line PK --location L [--status S]` | order In Progress; line not yet received; the stock still with the customer and enough of it. The stock arrives Quarantined unless `--status` says otherwise. With no order use `stock return` |
 | `ro complete <ref>` | every line received |
 | `ro attach <ref> <file>` | as `company attach` |
 
@@ -277,7 +277,7 @@ removal. The server checks little of this itself, so the tool does.
 | `build issue <ref>` | build Pending or On Hold |
 | `build add-outputs <ref> --serials S,S` | build in Production; serials not in use; no more outputs than the build has room for |
 | `build allocate <ref> --line L --stock S [--quantity N] [--output O]` | item is the line's part, in stock and OK; never more than the item has free or the line still needs (consumed stock counts); a trackable line needs `--output` |
-| `build auto-allocate <ref>`, `build unallocate <ref> --line L` | build open; `unallocate` on a trackable line needs `--output`. The server's auto-allocation may take Attention or Damaged stock, which `build allocate` refuses |
+| `build auto-allocate <ref>`, `build unallocate <ref> --line L` | build open; `unallocate` on a trackable line needs `--output`. `auto-allocate` is refused while any stock it could draw on is not OK, as the server would also take Attention, Damaged and Returned stock |
 | `build set <ref> [--title] [--target] [--priority] [--destination]` | build not closed |
 | `build set-allocation <ref> --allocation PK --quantity N` | within what the item has free and the line needs; not a trackable line |
 | `build consume <ref> --line L` | build in Production; line untracked and allocated |
@@ -372,22 +372,25 @@ records where the verb has resolved them:
 | Event | Context |
 |---|---|
 | `po.create` | `supplier` |
-| `po.issue`, `po.hold`, `po.set-extra` | `po` |
+| `po.issue`, `po.hold`, `po.set`, `po.set-extra` | `po` |
+| `po.set-line` | `po`, `line` |
 | `po.receive` | `po`, `line`, `part`, `serials` |
 | `stock.create` | `part`, `location`, `serials` |
 | `stock.set-batch`, `stock.set` | `item` |
-| `stock.add`, `stock.remove`, `stock.count` | `item` |
+| `stock.add`, `stock.remove` | `item` |
+| `stock.count` | `item`, and `location` with `--location` |
 | `stock.serialise` | `item`, `part`, `serials` |
 | `stock.move` | `items` |
 | `stock.install` | `item`, `child` |
-| `stock.uninstall`, `stock.return` | `item` |
+| `stock.uninstall` | `item` |
+| `stock.return` | `item`, `location` |
 | `stock.convert` | `item`, `part` |
 | `location.set` | `location` |
 | `build.create` | `part` |
 | `build.issue`, `build.hold`, `build.set` | `build` |
 | `build.set-allocation` | `build`, `line`, `item` |
 | `build.consume` | `build`, `line` |
-| `build.scrap-outputs` | `build`, `outputs` |
+| `build.scrap-outputs` | `build`, `outputs`, `location` |
 | `build.add-outputs` | `build`, `serials` |
 | `so.create` | `customer` |
 | `so.hold`, `so.add-extra`, `so.shipment-add` | `so` |
@@ -419,7 +422,7 @@ records where the verb has resolved them:
 | `ro.create` | `customer` |
 | `ro.add-line` | `ro`, `item` |
 | `ro.add-extra`, `ro.set`, `ro.issue`, `ro.hold`, `ro.complete` | `ro` |
-| `ro.receive` | `ro`, `line`, `item` |
+| `ro.receive` | `ro`, `line`, `item`, `location` |
 
 `main()` also takes `config`, a `Config` or a function returning one,
 and `modules`, the noun table, to which a site can add nouns of its own

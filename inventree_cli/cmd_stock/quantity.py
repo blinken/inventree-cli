@@ -119,11 +119,11 @@ def split(c, a):
 
 
 def _adjust(c, url: str, item: dict, quantity: float, notes: str, target: str,
-            extra: dict, **kw):
+            extra: dict, records: dict | None = None, **kw):
     payload = {"items": [{"pk": item["pk"], "quantity": quantity}], "notes": notes,
                **extra}
     c.write("POST", url, payload, target=target, record_url=f"stock/{item['pk']}/",
-            context={"item": item}, **kw)
+            context={"item": item, **(records or {})}, **kw)
 
 
 def add(c, a):
@@ -150,16 +150,17 @@ def count(c, a):
     # An unchanged count is still sent: it records the stocktake date.
     item = resolve.stock(c, a.ref)
     validate.check_stock_count(item, a.quantity)
-    extra, where = {}, ""
+    extra, where, records = {}, "", {}
     if a.location:
         loc = resolve.location(c, a.location)
         validate.check_location(loc)
         extra["location"] = loc["pk"]
+        records["location"] = loc
         where = f", at {loc.get('pathstring') or loc.get('name')}"
     kw = common_steps.deletion(c, a, item, a.quantity)
     _adjust(c, "stock/count/", item, a.quantity, a.notes,
             f"{label_of(item)}: counted {a.quantity:g}, recorded "
-            f"{float(item.get('quantity') or 0):g}{where}", extra, **kw)
+            f"{float(item.get('quantity') or 0):g}{where}", extra, records, **kw)
 
 
 def serialise(c, a):

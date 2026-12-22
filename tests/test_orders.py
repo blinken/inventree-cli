@@ -192,3 +192,38 @@ def test_unallocating_a_trackable_line_needs_the_output():
     data = {"build/line/": [build_line(trackable=True, allocated=2.0, consumed=0.0)]}
     assert refusal("build", "unallocate", "1", "--line", "9", data=data) == (
         "line 9 is trackable; give --output, or nothing is removed")
+
+
+OPEN_LINE = build_line(bom_item=9, consumed=0.0, part=248)
+OK_STOCK = {"pk": 5, "part": 248, "quantity": 10.0, "allocated": 0.0, "status": 10,
+            "status_text": "OK"}
+DAMAGED = {**OK_STOCK, "pk": 6, "status": 55, "status_text": "Damaged"}
+
+
+def auto(lines, stock, subs=()):
+    return {"build/line/": lines, "bom/9/": {"allow_variants": False},
+            "bom/substitute/": list(subs),
+            "stock/": lambda part, **_: stock.get(part, [])}
+
+
+def test_auto_allocation_is_refused_while_it_could_take_stock_that_is_not_ok():
+    data = auto([OPEN_LINE], {248: [OK_STOCK, DAMAGED]})
+    assert refusal("build", "auto-allocate", "1", data=data) == (
+        "auto-allocation could take stock that is not OK: pk 6 (Damaged). Allocate "
+        "those lines with `build allocate` first, or give --location where there is none")
+
+
+@pytest.mark.parametrize("data", [
+    auto([OPEN_LINE], {248: [OK_STOCK, {**DAMAGED, "allocated": 10.0}]}),
+    auto([{**OPEN_LINE, "allocated": 10.0}], {248: [DAMAGED]}),
+    auto([{**OPEN_LINE, "trackable": True}], {248: [DAMAGED]}),
+    auto([OPEN_LINE], {248: [OK_STOCK], 300: [DAMAGED]}, subs=[{"part": 300}]),
+], ids=["nothing free", "line met", "trackable line", "substitute not asked for"])
+def test_auto_allocation_ignores_stock_the_server_would_not_take(data):
+    assert sent("build", "auto-allocate", "1", data=data)[0] == "build.auto-allocate"
+
+
+def test_auto_allocation_looks_at_substitutes_when_asked():
+    data = auto([OPEN_LINE], {300: [DAMAGED]}, subs=[{"part": 300}])
+    assert refusal("build", "auto-allocate", "1", "--substitutes", data=data).startswith(
+        "auto-allocation could take stock that is not OK: pk 6 (Damaged).")

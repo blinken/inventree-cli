@@ -282,6 +282,29 @@ def allocations(c, a):
     table(rows, ALLOC_COLS, a.wide)
 
 
+def _candidates(c, b, location: int | None, substitutes: bool) -> list[dict]:
+    """The stock the server's auto-allocation could draw on."""
+    params = {"in_stock": True, "serialized": False, "active": True}
+    if location:
+        params |= {"location": location, "cascade": True}
+    found = {}
+    for line in _lines(c, b):
+        have = validate.exact(line.get("allocated")) + validate.exact(line.get("consumed"))
+        if (line.get("trackable") or line.get("consumable") or line.get("optional")
+                or have >= validate.exact(line.get("quantity"))):
+            continue
+        bom = c.get(f"bom/{line['bom_item']}/")
+        parts = [line["part"]]
+        if substitutes:
+            parts += [s["part"] for s in
+                      c.list("bom/substitute/", limit=200, bom_item=line["bom_item"])]
+        for part in parts:
+            for item in c.list("stock/", limit=1000, part=part,
+                               include_variants=bool(bom.get("allow_variants")), **params):
+                found[item["pk"]] = item
+    return list(found.values())
+
+
 def auto_allocate(c, a):
     b = resolve.build(c, a.ref)
     validate.check_build_open(b)
@@ -289,6 +312,8 @@ def auto_allocate(c, a):
                "optional_items": False}
     if a.location:
         payload["location"] = resolve.location(c, a.location)["pk"]
+    validate.check_auto_allocate(
+        _candidates(c, b, payload.get("location"), a.substitutes))
     c.write("POST", f"build/{b['pk']}/auto-allocate/", payload,
             target=f"{_label(b)}: auto-allocate all lines",
             record_url=f"build/line/?build={b['pk']}&limit=500")
@@ -437,7 +462,7 @@ def scrap_outputs(c, a):
              "location": loc["pk"], "notes": notes, "discard_allocations": False},
             target=f"{_label(b)}: scrap output(s) {names} into {loc.get('pathstring')}",
             record_url=[f"stock/{o['pk']}/" for o in outputs],
-            context={"build": b, "outputs": outputs})
+            context={"build": b, "outputs": outputs, "location": loc})
 
 
 def label(c, a):
