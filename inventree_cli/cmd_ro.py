@@ -116,6 +116,7 @@ def show(c, a):
 
 
 def create(c, a):
+    common.check_enabled(c, "RETURNORDER_ENABLED", "return orders")
     customer = resolve.company(c, a.customer)
     validate.check_so_create(customer, a.target)
     ref = a.reference or (c.options("order/ro/").get("actions", {}).get("POST", {})

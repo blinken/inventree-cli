@@ -118,23 +118,6 @@ def split(c, a):
             created=lambda: c.list("stock/", limit=1000, ancestor=item["pk"]))
 
 
-def _deletion(c, a, item: dict, resulting: float) -> dict:
-    """Checks a change that may empty the item. Where the server will
-    delete it, says so, and reads what goes with it for the write log."""
-    if not validate.check_deletion(item, resulting, a.allow_delete):
-        return {}
-    pk = item["pk"]
-    print(f"warning: this deletes stock pk {pk}; its history, test results and "
-          "attachments are removed")
-    if not c.apply:
-        return {}
-    return {"snapshot": {
-        "history": c.list("stock/track/", limit=1000, item=pk),
-        "tests": c.list("stock/test/", limit=1000, stock_item=pk),
-        "attachments": c.list("attachment/", limit=200, model_type="stockitem",
-                              model_id=pk)}}
-
-
 def _adjust(c, url: str, item: dict, quantity: float, notes: str, target: str,
             extra: dict, **kw):
     payload = {"items": [{"pk": item["pk"], "quantity": quantity}], "notes": notes,
@@ -157,7 +140,7 @@ def remove(c, a):
     notes = a.notes.strip()
     if not notes:
         raise validate.CliError("--notes is empty; say why the stock is removed")
-    kw = _deletion(c, a, item, left)
+    kw = common_steps.deletion(c, a, item, left)
     _adjust(c, "stock/remove/", item, a.quantity, notes,
             f"{label_of(item)}: {float(item['quantity']):g} - {a.quantity:g} = {left:g}",
             {}, **kw)
@@ -173,7 +156,7 @@ def count(c, a):
         validate.check_location(loc)
         extra["location"] = loc["pk"]
         where = f", at {loc.get('pathstring') or loc.get('name')}"
-    kw = _deletion(c, a, item, a.quantity)
+    kw = common_steps.deletion(c, a, item, a.quantity)
     _adjust(c, "stock/count/", item, a.quantity, a.notes,
             f"{label_of(item)}: counted {a.quantity:g}, recorded "
             f"{float(item.get('quantity') or 0):g}{where}", extra, **kw)
@@ -187,7 +170,7 @@ def serialise(c, a):
     loc = resolve.location(c, a.location)
     validate.check_location(loc)
     validate.check_serials_free(serials, resolve.serial_holders(c, serials, part["pk"]))
-    kw = _deletion(c, a, item, left)
+    kw = common_steps.deletion(c, a, item, left)
 
     def made():
         return [r for s in serials

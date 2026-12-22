@@ -89,6 +89,7 @@ comments, help text, commit messages and this file.
 | `inventree_cli/cmd_build.py` | `build`: build orders, allocation, outputs |
 | `inventree_cli/cmd_so.py` | `so`: sales orders, allocation, shipments |
 | `inventree_cli/cmd_ro.py` | `ro`: return orders |
+| `inventree_cli/cmd_to.py` | `to`: transfer orders |
 | `inventree_cli/cmd_location.py` | `location`: list, create |
 | `inventree_cli/cmd_project.py` | `project`: project codes |
 | `tests/test_client_write.py` | the write path, the log, `connect()`, and that no module deletes |
@@ -100,6 +101,7 @@ comments, help text, commit messages and this file.
 | `tests/test_render.py` | labels and report PDFs |
 | `tests/test_policy.py` | what a policy is told; where policy or defaults change behaviour |
 | `tests/test_shipments.py` | shipment life cycle, order completion, concessions |
+| `tests/test_to.py` | transfer orders |
 | `tests/test_validate.py` | the other checks in `validate.py` |
 | `tests/conftest.py` | holds every FakeClient request to the published API schema |
 | `tests/api_511.json`, `tests/make_contract.py` | the schema's fields and filters, and the script that rebuilds them |

@@ -4,7 +4,7 @@ import argparse
 
 import pytest
 
-from inventree_cli import cmd_stock, resolve
+from inventree_cli import common, resolve
 from inventree_cli import validate as v
 from inventree_cli.testing import FakeClient, run
 
@@ -104,7 +104,7 @@ def test_an_applied_deletion_logs_what_goes_with_the_item(item):
                            "attachment/": [{"pk": 90}]})
     client.apply = True
     args = argparse.Namespace(allow_delete=True)
-    assert cmd_stock.quantity._deletion(client, args, record, 0) == {
+    assert common.deletion(client, args, record, 0) == {
         "snapshot": {"history": [{"pk": 70}], "tests": [{"pk": 80}],
                      "attachments": [{"pk": 90}]}}
 

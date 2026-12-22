@@ -119,10 +119,11 @@ force a reading. The tool never guesses between two matches.
 | `company price-breaks <ref> --supplier-part SP` | a supplier part's price breaks |
 | `po list [--open] [--no-target-date] [--late] [--supplier] [--since]`, `po show <ref>` | purchase orders; one order with lines and attachments |
 | `build list [--since] [--part] [--open] [--late]`, `build show <ref>` | build orders; one build with its outputs |
+| `to list [--open]`, `to show <ref>` | transfer orders; one order with lines and allocations |
 | `build lines <ref>`, `build allocations <ref>` | BOM lines with required, allocated and consumed; allocated stock by line |
 | `so list [--open] [--customer] [--late]`, `so show <ref>` | sales orders; one order with lines and each shipment's state |
 | `location list [--search]`, `location show <ref>`, `project list [--search]` | stock locations; project codes |
-| `<noun> attachments <ref>` | files and links on a `part`, `stock` item, `company`, `po`, `so`, `ro` or `build` |
+| `<noun> attachments <ref>` | files and links on a `part`, `stock` item, `company`, `po`, `so`, `ro`, `to` or `build` |
 | `attachment get <pk> [-o FILE]` | saves one of those files. Needs `--apply`; never overwrites |
 | `barcode scan <code>` | the record a barcode identifies |
 | `tag list [--kind K] [--search]`, `tag show <kind> <ref>` | tags in use; the tags on a record |
@@ -202,12 +203,12 @@ policy can hold each to its own format.
 
 ### Notes, tags and barcodes
 
-A `<kind>` is `part`, `stock`, `location`, `company`, `po`, `so`, `ro`
-or `build`.
+A `<kind>` is `part`, `stock`, `location`, `company`, `po`, `so`, `ro`,
+`to` or `build`.
 
 | Command | Checked before sending |
 |---|---|
-| `part set-notes <ref> --notes "…"`, and the same for `po`, `so`, `ro` | not empty; replaces the notes |
+| `part set-notes <ref> --notes "…"`, and the same for `po`, `so`, `ro`, `to` | not empty; replaces the notes |
 | `tag add <kind> <ref> <tag>…` | the record's current tags are kept; one already there is not repeated |
 | `barcode link <kind> <ref> <code>` | the record has no custom barcode; the code identifies no other record. Not for companies |
 
@@ -243,7 +244,7 @@ the record, so they are writes. `--apply` saves the PDF.
 
 | Command | Checked before sending |
 |---|---|
-| `ro create --customer C [--target D]` | company is a customer and active; reference unused |
+| `ro create --customer C [--target D]` | return orders enabled on the server; company is a customer and active; reference unused |
 | `ro add-line <ref> --item S [--quantity N]` | order open; the stock is with its customer and not already on the order |
 | `ro add-extra <ref> --reference "…" --quantity N`, `ro set <ref> […]` | order open |
 | `ro issue <ref>`, `ro hold <ref>` | state allows it; issue needs a line |
@@ -252,6 +253,20 @@ the record, so they are writes. `--apply` saves the PDF.
 | `ro attach <ref> <file>` | as `company attach` |
 
 `ro list [--open] [--customer]` and `ro show <ref>` read them.
+
+### Transfer orders
+
+A planned move of stock between locations or, with `--consume`, its
+removal. The server checks little of this itself, so the tool does.
+
+| Command | Checked before sending |
+|---|---|
+| `to create [--from L] (--to L \| --consume) [--target D]` | transfer orders enabled on the server; destination not structural and not the source; reference unused |
+| `to add-line <ref> --part P --quantity N` | order open; part active, not virtual, not already listed; whole numbers for a trackable part |
+| `to issue <ref>`, `to hold <ref>` | state allows it; issue needs a line. `to issue` takes it off hold |
+| `to allocate <ref> --line L (--serials S,S \| --stock S --quantity N)` | the item is the line's part or a variant, in stock, under the source; never more than is free, counting other transfer orders, or than the line needs. Nothing serialised on a consume order |
+| `to complete <ref>` | order Issued, every line fully allocated, each item still in stock with enough free. A consume order may need `--allow-delete`: see [Deletion](#deletion) |
+| `to attach <ref> <file>`, `to pdf <ref>` | as for other orders |
 
 ### Build orders
 
@@ -304,8 +319,8 @@ it is on a sales order or has items installed). Its test results and
 attachments go with it, and its tracking history is no longer attached
 to anything.
 
-So `stock remove`, `count` and `serialise` refuse a change that would do
-that. Either pass `--allow-delete`, or first run `stock set <ref>
+So `stock remove`, `count`, `serialise` and `to complete` on a consume
+order refuse a change that would do that. Either pass `--allow-delete`, or first run `stock set <ref>
 --keep-when-empty` and the item stays at zero with its history. With
 `--allow-delete --apply`, the write log also gets the item's history,
 test results and attachment list as they stood, though that cannot put
@@ -393,6 +408,11 @@ records where the verb has resolved them:
 | `part.set-notes`, `po.set-notes`, `so.set-notes`, `ro.set-notes`, `build.set-notes` | `part`, `po`, `so`, `ro`, `build` |
 | `stock.set-notes` | `item` |
 | `tag.add`, `barcode.link` | `record`; `args.kind` says what it is |
+| `to.create` | `source`, `destination` (either may be `None`) |
+| `to.add-line` | `to`, `part` |
+| `to.issue`, `to.hold`, `to.pdf`, `to.set-notes` | `to` |
+| `to.allocate` | `to`, `line`, `items` |
+| `to.complete` | `to`, `items` |
 | `company.set`, `company.contact-add` | `company` |
 | `company.price-break-add`, `company.supplier-part-set` | `company`, `supplier_part` |
 | `company.address-set` | `company`, `address` |

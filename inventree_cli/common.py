@@ -29,6 +29,7 @@ KINDS = {
     "po": Kind(resolve.po, "order/po/{}/", "purchaseorder"),
     "so": Kind(resolve.so, "order/so/{}/", "salesorder"),
     "ro": Kind(resolve.ro, "order/ro/{}/", "returnorder"),
+    "to": Kind(resolve.to, "order/transfer-order/{}/", "transferorder"),
     "build": Kind(resolve.build, "build/{}/", "build"),
 }
 
@@ -64,6 +65,28 @@ def notes_parser(s, flags):
     x = s.add_parser("set-notes", parents=[flags], help="replace the notes (write)")
     x.add_argument("ref")
     x.add_argument("--notes", required=True)
+
+
+def deletion(c, a, item: dict, resulting: float) -> dict:
+    """Checks a change that may empty a stock item. Where the server will
+    delete it, says so, and reads what goes with it for the write log."""
+    if not validate.check_deletion(item, resulting, a.allow_delete):
+        return {}
+    pk = item["pk"]
+    print(f"warning: this deletes stock pk {pk}; its history, test results and "
+          "attachments are removed")
+    if not c.apply:
+        return {}
+    return {"snapshot": {
+        "history": c.list("stock/track/", limit=1000, item=pk),
+        "tests": c.list("stock/test/", limit=1000, stock_item=pk),
+        "attachments": c.list("attachment/", limit=200, model_type="stockitem",
+                              model_id=pk)}}
+
+
+def check_enabled(c, key: str, what: str):
+    setting = c.get_or_none(f"settings/global/{key}/") or {}
+    validate.check_enabled(setting.get("value"), key, what)
 
 
 def stock_status_code(c, name: str) -> int:

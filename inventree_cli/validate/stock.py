@@ -3,8 +3,7 @@
 import re
 
 from .. import CliError
-from .common import STOCK_STATUS
-from .common import batch_text
+from .common import STOCK_STATUS, batch_text, exact
 
 
 
@@ -162,11 +161,11 @@ def check_stock_remove(item: dict, quantity: float) -> float:
     """Returns the quantity the item is left with."""
     check_stock_add(item, quantity)
     held = float(item.get("quantity") or 0)
-    free = held - _allocated(item)
+    free = exact(held - _allocated(item))
     if quantity > free:
         raise CliError(f"stock pk {item.get('pk')} has {free:g} free ({held:g} less "
                        f"{_allocated(item):g} allocated); cannot remove {quantity:g}")
-    return held - quantity
+    return exact(held - quantity)
 
 
 def check_stock_count(item: dict, quantity: float) -> float:
@@ -203,7 +202,7 @@ def would_delete(item: dict, resulting: float) -> bool:
     """Whether the server deletes the item when its quantity falls to
     `resulting` (1.4.1 source, 2026-12-22). A field the record does not
     carry is read the cautious way."""
-    return (resulting <= 0 and bool(item.get("delete_on_deplete", True))
+    return (exact(resulting) <= 0 and bool(item.get("delete_on_deplete", True))
             and not item.get("sales_order") and not item.get("installed_items"))
 
 

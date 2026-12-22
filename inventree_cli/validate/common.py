@@ -39,6 +39,12 @@ PO_OPEN = {10, 20, 25}
 MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 
 
+def exact(x) -> float:
+    """A quantity to the server's five decimal places, so that sums and
+    differences of floats compare as its decimals do."""
+    return round(float(x or 0), 5)
+
+
 def parse_date(s: str, what: str = "date") -> dt.date:
     try:
         return dt.date.fromisoformat(s)
