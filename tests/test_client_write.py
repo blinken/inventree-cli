@@ -129,3 +129,38 @@ def test_no_module_deletes():
         text = path.read_text(encoding="utf-8")
         for needle in ('"DELETE"', "'DELETE'", ".delete(", 'method="DELETE"'):
             assert needle not in text, f"{path.name} contains {needle}"
+
+
+class FakeLibrary:
+    """Stands in for inventree.api.InvenTreeAPI."""
+
+    made = []
+
+    def __init__(self, host, token=None, connect=True):
+        self.args = (host, token, connect)
+        self.connected = False
+        self.calls = []
+        FakeLibrary.made.append(self)
+
+    def get(self, url, **kw):
+        self.calls.append((url, self.connected))
+        return FakeLibrary.answer
+
+
+def test_connecting_asks_once_with_the_token(monkeypatch):
+    monkeypatch.setattr(api, "InvenTreeAPI", FakeLibrary)
+    FakeLibrary.answer = {"server": "InvenTree", "apiVersion": 511}
+    lib = api.connect(Config(server="https://inventree.example", token="t", log=None))
+    assert lib.args == ("https://inventree.example", "t", False)
+    # connected before the request, so the library does not run its
+    # anonymous connection test first
+    assert lib.calls == [("", True)]
+    assert (lib.api_version, lib.server_details["server"]) == (511, "InvenTree")
+
+
+def test_connecting_to_something_else_is_refused(monkeypatch):
+    monkeypatch.setattr(api, "InvenTreeAPI", FakeLibrary)
+    FakeLibrary.answer = {"server": "Wiki"}
+    with pytest.raises(ApiError) as e:
+        api.connect(Config(server="https://inventree.example", token="t", log=None))
+    assert str(e.value) == "cannot connect to https://inventree.example: not an InvenTree server"

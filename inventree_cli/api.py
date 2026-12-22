@@ -31,6 +31,25 @@ def _body(e: Exception) -> str:
     return f"HTTP {d.get('status_code')}: {str(d.get('body', ''))[:600]}"
 
 
+def connect(config: Config) -> InvenTreeAPI:
+    """The library's own connection test asks for api/ without the token.
+    The server throttles anonymous requests hard (20 a minute by default),
+    and a command-line tool connects once per command, so a script soon
+    runs into it. The same request is made here with the token, which
+    falls under the much looser per-user limit."""
+    api = InvenTreeAPI(config.server, token=config.token, connect=False)
+    api.connected = True  # otherwise the first request runs the library's test
+    try:
+        details = api.get("")
+    except Exception as e:
+        raise ApiError(f"cannot connect to {config.server}: {_body(e)}")
+    if not isinstance(details, dict) or details.get("server") != "InvenTree":
+        raise ApiError(f"cannot connect to {config.server}: not an InvenTree server")
+    api.server_details = details
+    api.api_version = int(details.get("apiVersion") or 0)
+    return api
+
+
 class Client:
     def __init__(self, config: Config, policy: Policy | None = None,
                  apply: bool = False, argv: list[str] | None = None, args=None):
@@ -39,10 +58,7 @@ class Client:
         self.apply = apply
         self.argv = argv or sys.argv[1:]
         self.args = args  # parsed command line; names the write for the policy
-        try:
-            self.api = InvenTreeAPI(config.server, token=config.token)
-        except Exception as e:  # connection or auth failure
-            raise ApiError(f"cannot connect to {config.server}: {e}")
+        self.api = connect(config)
 
     # -- reads -----------------------------------------------------------
 

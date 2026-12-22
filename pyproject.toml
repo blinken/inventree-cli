@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "inventree-cli"
-version = "0.1.0"
+version = "0.1.1"
 description = "Command-line tool for InvenTree: dry-run writes, no delete, and a log of every change"
 readme = "README.md"
 requires-python = ">=3.11"
