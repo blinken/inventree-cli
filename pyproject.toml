@@ -28,8 +28,8 @@ inventree-cli = "inventree_cli.__main__:main"
 [project.urls]
 Homepage = "https://github.com/blinken/inventree-cli"
 
-[tool.setuptools]
-packages = ["inventree_cli"]
+[tool.setuptools.packages.find]
+include = ["inventree_cli*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

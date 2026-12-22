@@ -7,6 +7,7 @@ import pathlib
 from unittest import mock
 
 import pytest
+import requests
 
 from inventree_cli import ApiError, CliError, api
 from inventree_cli.api import Client
@@ -125,7 +126,7 @@ def test_a_write_the_policy_refuses_prints_and_sends_nothing(apply, capsys):
 
 def test_no_module_deletes():
     """No verb can delete: the only mention of DELETE is the refusal."""
-    for path in PACKAGE.glob("*.py"):
+    for path in PACKAGE.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         for needle in ('"DELETE"', "'DELETE'", ".delete(", 'method="DELETE"'):
             assert needle not in text, f"{path.name} contains {needle}"
@@ -164,3 +165,68 @@ def test_connecting_to_something_else_is_refused(monkeypatch):
     with pytest.raises(ApiError) as e:
         api.connect(Config(server="https://inventree.example", token="t", log=None))
     assert str(e.value) == "cannot connect to https://inventree.example: not an InvenTree server"
+
+
+def applied(monkeypatch, response):
+    logged = []
+    monkeypatch.setattr(api, "append_log", lambda path, entry: logged.append(entry))
+    c = client(True)
+    c.api.request.return_value.json.return_value = response
+    return c, logged
+
+
+def test_an_action_without_a_pk_reports_the_records_it_changed(monkeypatch, capsys):
+    c, logged = applied(monkeypatch, {"items": [863]})
+    c.api.get.side_effect = [{"pk": 863, "quantity": 5}, {"pk": 863, "quantity": 3}]
+    c.write("POST", "stock/transfer/", {}, target="x", record_url="stock/863/")
+    assert capsys.readouterr().out.splitlines()[-1] == "applied: pk 863"
+    assert logged[0]["result_pks"] == [863]
+
+
+def test_several_records_are_each_logged_before_and_after(monkeypatch, capsys):
+    c, logged = applied(monkeypatch, {})
+    c.api.get.side_effect = [{"pk": 1, "n": 0}, {"pk": 2, "n": 0},
+                             {"pk": 1, "n": 1}, {"pk": 2, "n": 1}]
+    c.write("POST", "stock/transfer/", {}, target="x", record_url=["stock/1/", "stock/2/"])
+    assert logged[0]["before"] == [{"pk": 1, "n": 0}, {"pk": 2, "n": 0}]
+    assert logged[0]["after"] == [{"pk": 1, "n": 1}, {"pk": 2, "n": 1}]
+    assert capsys.readouterr().out.splitlines()[-1] == "applied: pk 1, 2"
+
+
+def test_records_the_server_creates_are_found_and_logged(monkeypatch, capsys):
+    c, logged = applied(monkeypatch, {})
+    c.api.get.return_value = {"pk": 5}
+    answers = [[{"pk": 5}], [{"pk": 5}, {"pk": 9}]]
+    c.write("POST", "stock/transfer/", {}, target="x", record_url="stock/5/",
+            created=lambda: answers.pop(0))
+    assert logged[0]["created"] == [{"pk": 9}]
+    assert capsys.readouterr().out.splitlines()[-1] == "applied: pk 5; new pk 9"
+
+
+def test_a_success_with_no_body_is_not_logged_as_a_failure(monkeypatch, capsys):
+    c, logged = applied(monkeypatch, {})
+    c.api.request.return_value.json.side_effect = ValueError("no body")
+    assert c.write("POST", "order/po/1/hold/", {}, target="x") == {}
+    assert "error" not in logged[0]
+    assert capsys.readouterr().out.splitlines()[-1] == "applied"
+
+
+def test_a_deleted_record_is_logged_as_deleted_with_what_it_held(monkeypatch, capsys):
+    c, logged = applied(monkeypatch, {})
+    gone = requests.exceptions.HTTPError({"status_code": 404, "body": "not found"})
+    c.api.get.side_effect = [{"pk": 5, "quantity": 1}, gone]
+    c.write("POST", "stock/remove/", {}, target="x", record_url="stock/5/",
+            snapshot={"history": [{"pk": 77}]})
+    assert logged[0]["after"] == {"deleted": True}
+    assert logged[0]["snapshot"] == {"history": [{"pk": 77}]}
+
+
+@pytest.mark.parametrize("url", ["order/po/1/cancel/", "stock/merge/",
+                                 "build/1/delete-outputs/", "barcode/unlink/"])
+def test_destructive_endpoints_are_refused(url):
+    for apply in (False, True):
+        c = client(apply)
+        with pytest.raises(ApiError) as e:
+            c.write("POST", url, {}, target="x")
+        assert str(e.value) == f"POST {url} is not permitted by this tool"
+        assert c.api.mock_calls == []

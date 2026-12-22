@@ -1,11 +1,14 @@
 """Client wrapper: pagination, and the single write choke point."""
 
+from __future__ import annotations
+
 import datetime as dt
 import getpass
 import json
 import os
 import sys
 from pathlib import Path
+from typing import Callable
 
 import requests
 from inventree.api import InvenTreeAPI
@@ -13,6 +16,11 @@ from inventree.api import InvenTreeAPI
 from . import ApiError
 from .config import Config
 from .policy import Policy
+
+
+# Path segments of actions that destroy or withdraw records. write() refuses
+# them whatever a verb, or a site's own noun, asks for.
+FORBIDDEN = {"cancel", "merge", "delete", "delete-outputs", "unlink"}
 
 
 def _detail(e: Exception) -> dict:
@@ -121,7 +129,10 @@ class Client:
 
     def write(self, method: str, url: str, payload: dict, *,
               target: str, files: dict | None = None,
-              record_url: str | None = None, context: dict | None = None):
+              record_url: str | list[str] | None = None,
+              context: dict | None = None,
+              created: Callable[[], list[dict]] | None = None,
+              snapshot: dict | None = None):
         """The only path to the server for POST or PATCH.
 
         The site policy sees the write first and may refuse it; `context`
@@ -130,16 +141,23 @@ class Client:
         command. With --apply the request is sent and the result appended
         to the write log.
 
-        `record_url` names the record the write modifies. It is fetched
-        from the server immediately before the request and again after
-        it, and both copies go into the log entry as `before` and
-        `after`, so a wrong change can be reversed by hand from the log.
-        A create has no record_url; the log's `response` holds the
-        created record.
+        `record_url` names the record the write modifies, or a list of
+        them. Each is fetched from the server immediately before the
+        request and again after it, and both copies go into the log entry
+        as `before` and `after`, so a wrong change can be reversed by hand
+        from the log. A create has no record_url; the log's `response`
+        holds the created record.
+
+        `created` lists the records an action may add to, for actions
+        whose response does not name what they made; whatever is new after
+        the request is logged as `created`. `snapshot` is logged as given,
+        for what the write is about to destroy.
         """
         method = method.upper()
         if method not in ("POST", "PATCH"):
             raise ApiError(f"method {method} is not permitted by this tool")
+        if FORBIDDEN & set(url.split("?")[0].split("/")):
+            raise ApiError(f"{method} {url} is not permitted by this tool")
         self.policy.check(self.event, client=self, args=self.args, method=method,
                           url=url, payload=payload, **(context or {}))
 
@@ -156,7 +174,14 @@ class Client:
         # The before-state is read from the server now, not taken from
         # the object the verb resolved earlier, so the log holds what the
         # database held at the moment of the write.
-        before = self.get(record_url) if record_url else None
+        many = isinstance(record_url, list)
+        urls = record_url if many else [record_url] if record_url else []
+        before = [self.get(u) for u in urls]
+        existing = {r.get("pk") for r in created()} if created else set()
+        extra = {"snapshot": snapshot} if snapshot is not None else {}
+
+        def shaped(records):
+            return records if many else records[0] if records else None
 
         # api.request() is used directly: the client's post()/patch()
         # swallow the error body and return None, which would hide the
@@ -164,27 +189,51 @@ class Client:
         try:
             resp = self.api.request(url, json=payload, files=files or {},
                                     method=method, params={"format": "json"})
-            resp = resp.json()
         except requests.exceptions.HTTPError as e:
             body = _body(e)
-            self._log(method, url, payload, files, before=before, error=body)
+            self._log(method, url, payload, files, before=shaped(before),
+                      error=body, **extra)
             raise ApiError(f"{method} {url}: {body}")
         except Exception as e:
-            self._log(method, url, payload, files, before=before, error=str(e))
+            self._log(method, url, payload, files, before=shaped(before),
+                      error=str(e), **extra)
             raise ApiError(f"{method} {url}: {e}")
+        # A successful action may answer with no body.
+        try:
+            resp = resp.json()
+        except ValueError:
+            resp = {}
 
-        pks = ([r.get("pk") for r in resp] if isinstance(resp, list)
-               else [resp.get("pk")])
-        after = None
-        if record_url:
+        after = [self._reread(u) for u in urls]
+        pks = [r.get("pk") for r in (resp if isinstance(resp, list) else [resp])
+               if isinstance(r, dict) and r.get("pk") is not None]
+        if not pks:
+            pks = [r["pk"] for r in before if isinstance(r, dict) and r.get("pk") is not None]
+        new = []
+        if created:
             try:
-                after = self.api.get(record_url)
+                new = [r for r in created() if r.get("pk") not in existing]
             except Exception as e:  # the write succeeded; log what we have
-                after = {"refetch_failed": str(e)}
-        self._log(method, url, payload, files, before=before, after=after,
-                  response=resp, result_pks=pks)
-        print(f"applied: pk {', '.join(str(p) for p in pks)}")
+                extra["created_lookup_failed"] = str(e)
+        if new:
+            extra["created"] = new
+        self._log(method, url, payload, files, before=shaped(before),
+                  after=shaped(after), response=resp, result_pks=pks, **extra)
+        summary = f" pk {', '.join(str(p) for p in pks)}" if pks else ""
+        if new:
+            summary += f"; new pk {', '.join(str(r['pk']) for r in new)}"
+        print(f"applied{':' if summary else ''}{summary}")
         return resp
+
+    def _reread(self, url: str):
+        try:
+            return self.api.get(url)
+        except requests.exceptions.HTTPError as e:
+            if _status(e) == 404:
+                return {"deleted": True}
+            return {"refetch_failed": str(e)}
+        except Exception as e:
+            return {"refetch_failed": str(e)}
 
     @property
     def event(self) -> str:
