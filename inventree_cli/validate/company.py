@@ -136,3 +136,21 @@ def check_project_create(code: str, description: str, existing: list[dict]) -> d
     if len(d) > 200:
         raise CliError(f"description is {len(d)} characters; InvenTree allows 200")
     return {"code": c, "description": d}
+
+
+def check_location_set(location: dict, name: str | None, parent: dict | None,
+                       siblings: list[dict]):
+    """A rename or a move in the location tree. `siblings` are the
+    locations under the parent it will be in."""
+    if parent is not None:
+        path = location.get("pathstring") or ""
+        if (parent.get("pk") == location.get("pk")
+                or (parent.get("pathstring") or "").startswith(path + "/")):
+            raise CliError(f"location {path} cannot be moved into itself")
+    if name is not None and "/" in name:
+        raise CliError("location name must not contain '/'; it separates the path")
+    final = (name or location.get("name") or "").strip().lower()
+    for s in siblings:
+        if s.get("pk") != location.get("pk") and (s.get("name") or "").lower() == final:
+            raise CliError(f"location {s.get('pathstring') or s.get('name')} already "
+                           f"exists (pk {s.get('pk')})")

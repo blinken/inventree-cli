@@ -6,29 +6,124 @@ from .shared import label_of
 
 def register(s, common):
     x = s.add_parser("move", parents=[common],
-                     help="move a whole item to another location (write)")
-    x.add_argument("ref")
+                     help="move whole items to another location (write)")
+    x.add_argument("ref", nargs="+")
     x.add_argument("--location", required=True, help="pk, name or path")
     x.add_argument("--notes", default="", help="recorded in the item's tracking history")
+    x = s.add_parser("install", parents=[common],
+                     help="install an item into another, from its BOM (write)")
+    x.add_argument("ref", help="the item installed into")
+    x.add_argument("--item", required=True, help="the item to install, serial or pk")
+    x.add_argument("--quantity", type=float, default=1)
+    x.add_argument("--notes", default="")
+    x = s.add_parser("uninstall", parents=[common],
+                     help="take an installed item out into a location (write)")
+    x.add_argument("ref", help="the installed item")
+    x.add_argument("--location", required=True, help="pk, name or path")
+    x.add_argument("--notes", default="")
+    x = s.add_parser("convert", parents=[common],
+                     help="change an item to a variant of its part (write)")
+    x.add_argument("ref")
+    x.add_argument("--part", required=True, help="pk, IPN or name")
+    x = s.add_parser("return", parents=[common],
+                     help="bring back stock from a customer or a build (write)")
+    x.add_argument("ref")
+    x.add_argument("--location", required=True, help="pk, name or path")
+    x.add_argument("--quantity", type=float, help="default: all of it")
+    x.add_argument("--notes", required=True,
+                   help="why; recorded in the item's tracking history")
+
+
+def _place(loc: dict) -> str:
+    return loc.get("pathstring") or loc.get("name")
+
+
+def _destination(c, ref: str) -> dict:
+    loc = resolve.location(c, ref)
+    validate.check_location(loc)
+    return loc
 
 
 def move(c, a):
-    item = resolve.stock(c, a.ref)
-    loc = resolve.location(c, a.location)
-    validate.check_location(loc)
-    if not validate.check_stock_move(item, loc):
-        print(f"no change: {label_of(item)} is already at "
-              f"{loc.get('pathstring') or loc.get('name')}")
+    items = [resolve.stock(c, r) for r in a.ref]
+    validate.unique_pks([i["pk"] for i in items])
+    loc = _destination(c, a.location)
+    moving = []
+    for item in items:
+        if validate.check_stock_move(item, loc):
+            moving.append(item)
+        else:
+            print(f"no change: {label_of(item)} is already at {_place(loc)}")
+    if not moving:
         return
-    payload = {"items": [{"pk": item["pk"], "quantity": float(item["quantity"])}],
+    payload = {"items": [{"pk": i["pk"], "quantity": float(i["quantity"])}
+                         for i in moving],
                "location": loc["pk"], "notes": a.notes}
-    c.write("POST", "stock/transfer/", payload,
-            target=f"{label_of(item)}: {float(item['quantity']):g} from "
-                   f"{(item.get('location_detail') or {}).get('pathstring')} to "
-                   f"{loc.get('pathstring') or loc.get('name')}",
-            record_url=f"stock/{item['pk']}/")
+    target = "; ".join(
+        f"{label_of(i)}: {float(i['quantity']):g} from "
+        f"{(i.get('location_detail') or {}).get('pathstring')} to {_place(loc)}"
+        for i in moving)
+    urls = [f"stock/{i['pk']}/" for i in moving]
+    c.write("POST", "stock/transfer/", payload, target=target,
+            record_url=urls[0] if len(urls) == 1 else urls,
+            context={"items": moving})
+
+
+def install(c, a):
+    parent = resolve.stock(c, a.ref)
+    child = resolve.stock(c, a.item)
+    bom = c.list("bom/", limit=500, part=parent["part"])
+    validate.check_install(parent, child, a.quantity, bom)
+    c.write("POST", f"stock/{parent['pk']}/install/",
+            {"stock_item": child["pk"], "quantity": int(a.quantity), "note": a.notes},
+            target=f"{label_of(parent)}: install {a.quantity:g} of {label_of(child)}",
+            record_url=[f"stock/{parent['pk']}/", f"stock/{child['pk']}/"],
+            created=lambda: c.list("stock/", limit=1000, ancestor=child["pk"]),
+            context={"item": parent, "child": child})
+
+
+def uninstall(c, a):
+    item = resolve.stock(c, a.ref)
+    validate.check_uninstall(item)
+    loc = _destination(c, a.location)
+    c.write("POST", f"stock/{item['pk']}/uninstall/",
+            {"location": loc["pk"], "note": a.notes},
+            target=f"{label_of(item)}: out of stock pk {item['belongs_to']} into "
+                   f"{_place(loc)}",
+            record_url=f"stock/{item['pk']}/", context={"item": item})
+
+
+def convert(c, a):
+    item = resolve.stock(c, a.ref)
+    part = resolve.part(c, a.part)
+    options = c.list("part/", limit=500, convert_from=item["part"])
+    validate.check_convert(item, part, options)
+    c.write("POST", f"stock/{item['pk']}/convert/", {"part": part["pk"]},
+            target=f"{label_of(item)}: becomes part {part['pk']} {part.get('name')}",
+            record_url=f"stock/{item['pk']}/", context={"item": item, "part": part})
+
+
+def return_(c, a):
+    item = resolve.stock(c, a.ref)
+    quantity = validate.check_stock_return(item, a.quantity)
+    loc = _destination(c, a.location)
+    notes = a.notes.strip()
+    if not notes:
+        raise validate.CliError("--notes is empty; say why the stock is returned")
+    # merge would delete the returned item into the one it was split from
+    payload = {"items": [{"pk": item["pk"], "quantity": quantity}],
+               "location": loc["pk"], "notes": notes, "merge": False}
+    c.write("POST", "stock/return/", payload,
+            target=f"{label_of(item)}: {quantity:g} returned to {_place(loc)}",
+            record_url=f"stock/{item['pk']}/",
+            created=lambda: c.list("stock/", limit=1000, ancestor=item["pk"]),
+            context={"item": item})
 
 
 VERBS = {
     "move": move,
+    "install": install,
+    "uninstall": uninstall,
+    "convert": convert,
+    "return": return_,
 }

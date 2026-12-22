@@ -152,3 +152,66 @@ def test_history_and_serial_numbers(item, monkeypatch, capsys):
     run(FakeClient(**{"part/248/serial-numbers/": {"latest": "9", "next": "10"}}),
         "stock", "serials", "WIDGET")
     assert capsys.readouterr().out == "part 248 WIDGET\nlatest  9\nnext    10\n"
+
+
+def test_moving_several_items_sends_one_transfer(monkeypatch):
+    items = {"5": {**BULK, "location": 1}, "6": {**BULK, "pk": 6, "location": 3},
+             "7": {**BULK, "pk": 7, "location": 1, "quantity": 1.0}}
+    monkeypatch.setattr(resolve, "stock", lambda c, ref: items[ref])
+    monkeypatch.setattr(resolve, "location", lambda c, ref: SHELF)
+    assert sent("stock", "move", "5", "6", "7", "--location", "Shelf") == (
+        "stock.move", "POST", "stock/transfer/",
+        {"items": [{"pk": 5, "quantity": 10.0}, {"pk": 7, "quantity": 1.0}],
+         "location": 3, "notes": ""})
+
+
+def test_install_needs_the_part_on_the_bom(monkeypatch):
+    items = {"1": {**BULK, "pk": 1, "part": 100}, "5": BULK}
+    monkeypatch.setattr(resolve, "stock", lambda c, ref: items[ref])
+    data = {"bom/": [{"sub_part": 248}]}
+    assert sent("stock", "install", "1", "--item", "5", "--quantity", "2", data=data) == (
+        "stock.install", "POST", "stock/1/install/",
+        {"stock_item": 5, "quantity": 2, "note": ""})
+    assert refusal("stock", "install", "1", "--item", "5", "--quantity", "9",
+                   data=data) == "stock pk 5 has 8 free; cannot install 9"
+    assert refusal("stock", "install", "1", "--item", "5") == (
+        "part 248 is not on the BOM of part 100")
+
+
+def test_uninstall(item):
+    assert refusal("stock", "uninstall", "5", "--location", "Shelf") == (
+        "stock pk 5 is not installed in anything")
+    item(belongs_to=1)
+    assert sent("stock", "uninstall", "5", "--location", "Shelf") == (
+        "stock.uninstall", "POST", "stock/5/uninstall/", {"location": 3, "note": ""})
+
+
+def test_return_never_merges(item):
+    item(customer=97)
+    assert sent("stock", "return", "5", "--location", "Shelf", "--quantity", "4",
+                "--notes", "unused") == (
+        "stock.return", "POST", "stock/return/",
+        {"items": [{"pk": 5, "quantity": 4.0}], "location": 3, "notes": "unused",
+         "merge": False})
+    item()
+    assert refusal("stock", "return", "5", "--location", "Shelf", "--notes", "x") == (
+        "stock pk 5 is not with a customer or consumed by a build")
+
+
+def test_convert_only_to_a_variant(item, monkeypatch):
+    monkeypatch.setattr(resolve, "part", lambda c, ref: {"pk": 249, "name": "WIDGET-B"})
+    assert refusal("stock", "convert", "5", "--part", "WIDGET-B") == (
+        "part WIDGET-B is not a variant this item can be converted to")
+    assert sent("stock", "convert", "5", "--part", "WIDGET-B",
+                data={"part/": [{"pk": 249}]}) == (
+        "stock.convert", "POST", "stock/5/convert/", {"part": 249})
+
+
+def test_location_set_stays_out_of_its_own_subtree(monkeypatch):
+    found = {"Stores": {"pk": 1, "name": "Stores", "pathstring": "Stores", "parent": None},
+             "Shelf": {**SHELF, "parent": 1}}
+    monkeypatch.setattr(resolve, "location", lambda c, ref: found[ref])
+    assert refusal("location", "set", "Stores", "--parent", "Shelf") == (
+        "location Stores cannot be moved into itself")
+    assert sent("location", "set", "Shelf", "--name", "Bench") == (
+        "location.set", "PATCH", "stock/location/3/", {"name": "Bench"})

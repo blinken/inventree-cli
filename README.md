@@ -113,7 +113,7 @@ force a reading. The tool never guesses between two matches.
 | `build list [--since] [--part] [--open]`, `build show <ref>` | build orders; one build with its outputs |
 | `build lines <ref>`, `build allocations <ref>` | BOM lines with required, allocated and consumed; allocated stock by line |
 | `so list [--open] [--customer]`, `so show <ref>` | sales orders; one order with lines and each shipment's state |
-| `location list [--search]`, `project list [--search]` | stock locations; project codes |
+| `location list [--search]`, `location show <ref>`, `project list [--search]` | stock locations; project codes |
 
 ## Write verbs
 
@@ -132,6 +132,7 @@ Each is a dry run unless `--apply` is given.
 | `part template-add <part> --name "…" [flags] [--choices a,b]` | part is testable; no template of that name or key |
 | `part template-set <part> <template> [flags]` | sends only the fields that differ; never renames, since results cite the key |
 | `location create --name N --like <location>` | name unused under the same parent. Copies the parent, type and flags |
+| `location set <ref> [--name] [--description] [--parent] [--type]` | no name clash under the parent; not into its own subtree |
 | `company create --name N [--website] [--email] [--currency]` | name unused. Creates a supplier record |
 | `company part-add <supplier> --part P [--sku S] [--pack Q] [--maker]` | supplier active; part purchaseable; the supplier does not already supply the part or use the SKU. `--maker` records the manufacturer part first |
 | `company address-add <ref> --title T --line1 L --postcode P --city C [--primary]` | no address of that title or at that line and postcode; never demotes an existing primary address |
@@ -153,7 +154,11 @@ Each is a dry run unless `--apply` is given.
 | `stock set-batch <ref> --batch B` | the item has no batch code yet |
 | `stock set-supplier-part <ref> --supplier-part SP` | the item has none; it was not received on a purchase order |
 | `stock split <ref> --quantity N [--location L]` | item in stock, not serialised; less than the whole quantity |
-| `stock move <ref> --location L` | item in stock; location not structural |
+| `stock move <ref>… --location L` | items in stock; location not structural |
+| `stock install <ref> --item S [--quantity N]` | item held and OK, its part on the BOM, no more than is unallocated |
+| `stock uninstall <ref> --location L` | item is installed in another |
+| `stock convert <ref> --part P` | P is a variant the item can become; no supplier part |
+| `stock return <ref> --location L [--quantity N] --notes "…"` | item with a customer or consumed by a build; never merged back |
 | `stock attach <ref> <file>` | as `company attach` |
 | `stock label <ref>… --template T [--printer Q] [-o FILE]` | template enabled and matched exactly; printer an existing CUPS queue. The server renders the PDF; `--apply` saves it and prints it if a printer is named |
 | `test add <ref> <template> --pass\|--fail [--value] [--attach F] [--date D] [--again]` | template belongs to the item's part; value and attachment present where the template requires them; refused if a result exists unless `--again` |
@@ -277,6 +282,11 @@ records where the verb has resolved them:
 | `stock.set-batch`, `stock.set` | `item` |
 | `stock.add`, `stock.remove`, `stock.count` | `item` |
 | `stock.serialise` | `item`, `part`, `serials` |
+| `stock.move` | `items` |
+| `stock.install` | `item`, `child` |
+| `stock.uninstall`, `stock.return` | `item` |
+| `stock.convert` | `item`, `part` |
+| `location.set` | `location` |
 | `build.create` | `part` |
 | `build.issue` | `build` |
 | `build.add-outputs` | `build`, `serials` |

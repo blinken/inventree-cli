@@ -3,6 +3,7 @@
 import re
 
 from .. import CliError
+from .common import STOCK_STATUS
 from .common import batch_text
 
 
@@ -221,3 +222,61 @@ def check_deletion(item: dict, resulting: float, allow_delete: bool) -> bool:
             f"  2. first run `stock set pk:{pk} --keep-when-empty --apply`, then "
             "re-run: the item stays at zero with its history.")
     return True
+
+
+def check_install(parent: dict, child: dict, quantity: float, bom: list[dict]):
+    """`bom` is the parent part's bill of materials."""
+    check_held(parent)
+    check_held(child)
+    if child.get("pk") == parent.get("pk"):
+        raise CliError("an item cannot be installed in itself")
+    if child.get("status") != STOCK_STATUS["ok"]:
+        raise CliError(f"stock pk {child.get('pk')} is {child.get('status_text')}; "
+                       "only OK stock is installed")
+    if not any(line.get("sub_part") == child.get("part") for line in bom):
+        raise CliError(f"part {child.get('part')} is not on the BOM of part "
+                       f"{parent.get('part')}")
+    free = float(child.get("quantity") or 0) - _allocated(child)
+    if quantity < 1 or quantity != int(quantity):
+        raise CliError("quantity must be a whole number of 1 or more")
+    if quantity > free:
+        raise CliError(f"stock pk {child.get('pk')} has {free:g} free; cannot "
+                       f"install {quantity:g}")
+
+
+def check_uninstall(item: dict):
+    if not item.get("belongs_to"):
+        raise CliError(f"stock pk {item.get('pk')} is not installed in anything")
+
+
+def check_convert(item: dict, part: dict, options: list[dict]):
+    check_held(item)
+    if part.get("pk") == item.get("part"):
+        raise CliError(f"stock pk {item.get('pk')} is already part {part.get('name')}")
+    if item.get("supplier_part"):
+        raise CliError(f"stock pk {item.get('pk')} links a supplier part; the server "
+                       "does not convert it")
+    if not any(option.get("pk") == part.get("pk") for option in options):
+        raise CliError(f"part {part.get('name')} is not a variant this item can be "
+                       "converted to")
+
+
+def check_stock_return(item: dict, quantity: float | None) -> float:
+    """Stock coming back from a customer, a sales order or a build that
+    consumed it. Returns the quantity to return."""
+    pk = item.get("pk")
+    if item.get("belongs_to"):
+        raise CliError(f"stock pk {pk} is installed in another item; use stock "
+                       "uninstall")
+    if not (item.get("customer") or item.get("consumed_by") or item.get("sales_order")):
+        raise CliError(f"stock pk {pk} is not with a customer or consumed by a build")
+    held = float(item.get("quantity") or 0)
+    if quantity is None:
+        return held
+    if quantity <= 0:
+        raise CliError("quantity must be positive")
+    if quantity > held:
+        raise CliError(f"stock pk {pk} holds {held:g}; cannot return {quantity:g}")
+    if item.get("serial") and quantity != held:
+        raise CliError(f"stock pk {pk} is serialised; it is returned whole")
+    return quantity
