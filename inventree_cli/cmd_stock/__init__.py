@@ -1,6 +1,7 @@
 """The `stock` noun: one module per group of verbs."""
 
 from . import fields, labels, quantity, read, structure
+from .shared import COLS  # site nouns list stock with the same columns
 
 PARTS = (read, quantity, fields, structure, labels)
 VERBS = {verb: run_ for part in PARTS for verb, run_ in part.VERBS.items()}

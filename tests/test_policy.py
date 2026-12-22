@@ -206,3 +206,16 @@ def test_order_dates_and_build_notes_are_optional_without_a_policy(records, caps
     assert "target_date" not in capsys.readouterr().out
     run(FakeClient(**ME), "build", "create", "--part", "WIDGET", "--quantity", "1")
     assert '"notes": ""' in capsys.readouterr().out
+
+
+def test_what_a_site_noun_builds_on_stays_importable():
+    """A site's own nouns wrap these and reuse their columns."""
+    from inventree_cli import cmd_company, cmd_po, cmd_stock, validate
+    assert [c[0] for c in cmd_stock.COLS] == [
+        "pk", "serial", "batch", "part", "IPN", "qty", "status", "location"]
+    assert cmd_po.COLS[0] == ("pk", "pk", 6)
+    assert cmd_company.SHOW[0] == ("pk", "pk")
+    for name in ("register", "run", "show", "list_"):
+        assert callable(getattr(cmd_company, name))
+    for name in ("PO_OPEN", "check_company_is_supplier", "not_future", "parse_date"):
+        assert hasattr(validate, name)
