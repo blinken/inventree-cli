@@ -196,3 +196,37 @@ def check_field_changes(current: dict, asked: dict) -> dict | None:
             continue
         payload[key] = value
     return payload or None
+
+
+def check_status(record: dict, allowed, names: dict, what: str, action: str):
+    """Refuse an action the record's state does not allow."""
+    status = record.get("status")
+    if status not in allowed:
+        wanted = " or ".join(names[s] for s in sorted(allowed))
+        raise CliError(f"{what} {record.get('reference')} is "
+                       f"{names.get(status, status)}; {action} needs {wanted}")
+
+
+def check_not_past(value: str | None, what: str, today: dt.date | None = None) -> str | None:
+    """The date as ISO text, or None when none was given."""
+    if value is None:
+        return None
+    d = parse_date(value, what)
+    if d < (today or dt.date.today()):
+        raise CliError(f"{what} {d.isoformat()} is in the past")
+    return d.isoformat()
+
+
+def check_price(price: float | None):
+    if price is not None and price < 0:
+        raise CliError("price must not be negative")
+
+
+def is_late(record: dict, done_field: str, open_statuses) -> bool:
+    """Finished after its target date, or still open and overdue."""
+    target = record.get("target_date")
+    if not target:
+        return False
+    if record.get(done_field):
+        return record[done_field] > target
+    return record.get("status") in open_statuses and bool(record.get("overdue"))

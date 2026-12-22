@@ -2,6 +2,7 @@ import sys
 import time
 
 from . import CliError, resolve, validate
+from . import common as common_steps
 from .output import emit_json, kv, table
 
 COLS = [("pk", "pk", 6), ("ref", "reference", 9), ("customer", "customer_name", 24),
@@ -17,6 +18,8 @@ def register(sub, common):
     x = s.add_parser("list", parents=[common])
     x.add_argument("--open", action="store_true")
     x.add_argument("--customer", help="pk or name")
+    x.add_argument("--late", action="store_true",
+                   help="shipped after target, or open and past target")
     x = s.add_parser("show", parents=[common], help="one order with its lines")
     x.add_argument("ref")
     x = s.add_parser("set", parents=[common],
@@ -53,7 +56,10 @@ def register(sub, common):
                      help="allocate serialised stock to a line in a shipment (write)")
     x.add_argument("ref")
     x.add_argument("--line", required=True, help="line pk, or the line's part")
-    x.add_argument("--serials", required=True, help="comma-separated serials")
+    g = x.add_mutually_exclusive_group(required=True)
+    g.add_argument("--serials", help="comma-separated serials")
+    g.add_argument("--stock", help="one unserialised item, by pk; needs --quantity")
+    x.add_argument("--quantity", type=float, help="how much of --stock")
     x.add_argument("--shipment", default="1", help="shipment reference (default 1)")
     _concession_args(x)
     x = s.add_parser("shipment-set", parents=[common],
@@ -62,6 +68,9 @@ def register(sub, common):
     x.add_argument("--shipment", required=True, help="shipment reference, e.g. 1")
     x.add_argument("--tracking", help="carrier tracking number")
     x.add_argument("--delivery-date", help="date of delivery YYYY-MM-DD, after despatch")
+    x.add_argument("--invoice", help="invoice number")
+    x.add_argument("--link", help="URL recorded on the shipment")
+    x.add_argument("--address", type=int, help="pk of the customer's address")
     x = s.add_parser("shipment-check", parents=[common],
                      help="mark a shipment checked before despatch, or withdraw the "
                           "check (write)")
@@ -83,6 +92,32 @@ def register(sub, common):
     x = s.add_parser("complete", parents=[common],
                      help="complete an order whose shipments are all sent (write)")
     x.add_argument("ref")
+    x = s.add_parser("hold", parents=[common], help="put an order on hold (write)")
+    x.add_argument("ref")
+    x = s.add_parser("add-extra", parents=[common], help="add a non-stock line (write)")
+    x.add_argument("ref")
+    x.add_argument("--reference", required=True, help="line description")
+    x.add_argument("--quantity", required=True, type=float)
+    x.add_argument("--price", type=float)
+    x.add_argument("--currency")
+    for verb, text in (("set-line", "a part line"), ("set-extra", "a non-stock line")):
+        x = s.add_parser(verb, parents=[common], help=f"change {text} (write)")
+        x.add_argument("ref")
+        x.add_argument("--line", required=True, help="line pk"
+                       + (", or the line's part" if verb == "set-line" else ""))
+        x.add_argument("--quantity", type=float)
+        x.add_argument("--price", type=float)
+        x.add_argument("--currency")
+        x.add_argument("--notes")
+        x.add_argument("--target", help="target date YYYY-MM-DD")
+    x = s.add_parser("shipment-add", parents=[common],
+                     help="add a shipment to an open order (write)")
+    x.add_argument("ref")
+    x.add_argument("--shipment", help="shipment reference; default: the next number")
+    x.add_argument("--tracking", help="carrier tracking number")
+    x = s.add_parser("attach", parents=[common], help="upload a file to an order (write)")
+    x.add_argument("ref")
+    common_steps.attach_parser(x)
     return s
 
 
@@ -148,6 +183,8 @@ def list_(c, a):
     rows = c.list("order/so/", limit=a.limit, ordering="-reference", **params)
     for r in rows:
         r["customer_name"] = (r.get("customer_detail") or {}).get("name")
+    if a.late:
+        rows = [r for r in rows if validate.is_late(r, "shipment_date", {10, 15, 25})]
     emit_json(rows) if a.json else table(rows, COLS, a.wide)
 
 
@@ -219,6 +256,10 @@ def allocate(c, a):
     so = resolve.so(c, a.ref)
     line = _line(c, so, a.line)
     sh = _shipment(c, so, a.shipment)
+    if a.stock:
+        return _allocate_quantity(c, a, so, line, sh)
+    if a.quantity is not None:
+        raise CliError("--quantity goes with --stock; serials are counted")
     items = [resolve.stock(c, f"serial:{s.strip()}") for s in a.serials.split(",") if s.strip()]
     if len({i["pk"] for i in items}) != len(items):
         raise CliError("a serial is listed twice")
@@ -236,10 +277,35 @@ def allocate(c, a):
             context={"so": so, "line": line, "shipment": sh, "items": items})
 
 
+def _allocate_quantity(c, a, so, line, sh):
+    if a.quantity is None:
+        raise CliError("--stock needs --quantity")
+    item = resolve.stock(c, a.stock)
+    accepted = _accepted(a)
+    validate.check_so_allocate_quantity(so, line, sh, item, a.quantity, accepted)
+    if accepted is not None:
+        print(f"concession: {a.concession.strip()}; stock in status "
+              f"{a.accept_status.strip().lower()} is allocated as if OK")
+    c.write("POST", f"order/so/{so['pk']}/allocate/",
+            {"items": [{"line_item": line["pk"], "stock_item": item["pk"],
+                        "quantity": a.quantity}], "shipment": sh["pk"]},
+            target=f"SO {so['reference']}: allocate {a.quantity:g} of stock pk "
+                   f"{item['pk']} to line {line['pk']}, shipment {sh['reference']}",
+            record_url=f"order/so-line/{line['pk']}/",
+            context={"so": so, "line": line, "shipment": sh, "items": [item]})
+
+
 def shipment_set(c, a):
     so = resolve.so(c, a.ref)
     sh = _shipment(c, so, a.shipment)
-    payload = validate.check_shipment_set(so, sh, a.tracking, a.delivery_date)
+    address = None
+    if a.address is not None:
+        address = c.get_or_none(f"company/address/{a.address}/")
+        if address is None:
+            raise CliError(f"no company address with pk {a.address}")
+    payload = validate.check_shipment_set(so, sh, a.tracking, a.delivery_date,
+                                          invoice=a.invoice, link=a.link,
+                                          address=address)
     if not payload:
         print(f"no change: shipment {sh['reference']} already reads as given")
         return
@@ -361,6 +427,72 @@ def show(c, a):
                   ("invoice", "invoice_number", 20)], a.wide)
 
 
+def hold(c, a):
+    so = resolve.so(c, a.ref)
+    common_steps.hold(c, "order/so/", so, {10, 15}, validate.SO_STATUS, "SO",
+                      f"SO {so['reference']}", {"so": so})
+
+
+def add_extra(c, a):
+    so = resolve.so(c, a.ref)
+    validate.check_status(so, validate.SO_EDITABLE, validate.SO_STATUS, "SO",
+                          "adding a line")
+    if a.quantity <= 0:
+        raise CliError("quantity must be positive")
+    validate.check_price(a.price)
+    payload = {"order": so["pk"], "reference": a.reference, "quantity": a.quantity}
+    if a.price is not None:
+        payload["price"] = a.price
+        if a.currency or c.config.currency:
+            payload["price_currency"] = a.currency or c.config.currency
+    c.write("POST", "order/so-extra-line/", payload,
+            target=f"SO {so['reference']}: extra line {a.reference!r}",
+            record_url=f"order/so/{so['pk']}/", context={"so": so})
+
+
+def _set_line(c, a, so, line, url):
+    payload = validate.check_so_line_set(so, line, a.quantity, a.price, a.currency,
+                                         a.notes, a.target)
+    if payload is None:
+        print(f"no change: line {line['pk']} already reads as given")
+        return
+    for k in payload:
+        print(f"{k}: {line.get(k)!r} -> {payload[k]!r}")
+    kept = {k: line[k] for k in ("order", "part") if k in line}
+    c.write("PATCH", url, {**kept, **payload},
+            target=f"SO {so['reference']}: line {line['pk']}", record_url=url,
+            context={"so": so, "line": line})
+
+
+def set_line(c, a):
+    so = resolve.so(c, a.ref)
+    line = _line(c, so, a.line)
+    _set_line(c, a, so, line, f"order/so-line/{line['pk']}/")
+
+
+def set_extra(c, a):
+    so = resolve.so(c, a.ref)
+    lines = c.list("order/so-extra-line/", limit=200, order=so["pk"])
+    hits = [ln for ln in lines if str(ln.get("pk")) == a.line]
+    if not hits:
+        raise CliError(f"extra line {a.line} is not on {so['reference']}")
+    _set_line(c, a, so, hits[0], f"order/so-extra-line/{hits[0]['pk']}/")
+
+
+def shipment_add(c, a):
+    so = resolve.so(c, a.ref)
+    existing = c.list("order/so/shipment/", limit=200, order=so["pk"])
+    payload = validate.check_shipment_add(so, a.shipment, a.tracking, existing)
+    c.write("POST", "order/so/shipment/", payload,
+            target=f"SO {so['reference']}: new shipment {payload['reference']}",
+            context={"so": so})
+
+
+def attach(c, a):
+    so = resolve.so(c, a.ref)
+    common_steps.attach(c, a, "salesorder", so["pk"], f"SO {so['reference']}")
+
+
 VERBS = {
     "list": list_,
     "set": set_,
@@ -374,4 +506,10 @@ VERBS = {
     "complete": complete,
     "shipment-notes": shipment_notes,
     "show": show,
+    "hold": hold,
+    "add-extra": add_extra,
+    "set-line": set_line,
+    "set-extra": set_extra,
+    "shipment-add": shipment_add,
+    "attach": attach,
 }

@@ -3,7 +3,7 @@
 import datetime as dt
 
 from .. import CliError
-from .common import BUILD_STATUS, parse_date
+from .common import check_status, BUILD_STATUS, parse_date
 from .stock import check_part_for_stock
 
 
@@ -183,3 +183,52 @@ def check_build_finish(build: dict, lines: list[dict], incomplete: list[dict]):
              < (ln.get("quantity") or 0)]
     if short:
         raise CliError("lines not fully allocated: " + "; ".join(short))
+
+
+def check_build_set_allocation(build: dict, line: dict, item: dict, allocation: dict,
+                               quantity: float):
+    """A new quantity for an existing allocation."""
+    check_build_open(build)
+    if line.get("build") != build.get("pk"):
+        raise CliError(f"allocation {allocation.get('pk')} is not on build "
+                       f"{build.get('reference')}")
+    if line.get("trackable"):
+        raise CliError("a trackable line allocates by output; unallocate and "
+                       "allocate again")
+    old = float(allocation.get("quantity") or 0)
+    free = (float(item.get("quantity") or 0) - float(item.get("allocated") or 0)) + old
+    need = (float(line.get("quantity") or 0) - float(line.get("consumed") or 0)
+            - float(line.get("allocated") or 0)) + old
+    if quantity <= 0:
+        raise CliError("quantity must be positive")
+    if quantity > free:
+        raise CliError(f"stock item {item.get('pk')} has {free:g} free for this "
+                       f"allocation; cannot allocate {quantity:g}")
+    if quantity > need:
+        raise CliError(f"line {line.get('pk')} needs {need:g} from this allocation; "
+                       f"cannot allocate {quantity:g}")
+
+
+def check_build_consume(build: dict, line: dict):
+    """Consuming an untracked line's allocations ahead of completion."""
+    check_status(build, {20}, BUILD_STATUS, "build", "consuming stock")
+    if line.get("build") != build.get("pk"):
+        raise CliError(f"build line {line.get('pk')} is not on build "
+                       f"{build.get('reference')}")
+    if line.get("trackable"):
+        raise CliError(f"line {line.get('pk')} is trackable; it is consumed as "
+                       "outputs are completed")
+    if not line.get("allocated"):
+        raise CliError(f"line {line.get('pk')} has nothing allocated to consume")
+
+
+def check_build_scrap(build: dict, outputs: list[dict], notes: str) -> str:
+    check_status(build, {20}, BUILD_STATUS, "build", "scrapping outputs")
+    if not outputs:
+        raise CliError("no outputs given")
+    for output in outputs:
+        check_build_output(build, output)
+    text = (notes or "").strip()
+    if not text:
+        raise CliError("--notes is empty; say why the outputs are scrapped")
+    return text

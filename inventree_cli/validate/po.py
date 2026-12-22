@@ -3,7 +3,7 @@
 import datetime as dt
 
 from .. import CliError
-from .common import PO_OPEN, PO_STATUS, check_quantity, parse_date
+from .common import check_not_past, PO_OPEN, PO_STATUS, check_quantity, parse_date
 from .company import check_company_is_supplier
 from .stock import check_part_for_stock
 
@@ -86,7 +86,8 @@ def pick_group_owner(owners: list[dict], name: str) -> dict:
 
 def check_po_set(po: dict, description: str | None, supplier_reference: str | None,
                  currency: str | None, responsible: int | None = None,
-                 address: dict | None = None) -> dict | None:
+                 address: dict | None = None,
+                 target: str | None = None) -> dict | None:
     """Payload for an order's header fields; None when nothing changes.
     `responsible` is an owner pk; `address` is a company address record,
     which must belong to the order's supplier."""
@@ -100,23 +101,35 @@ def check_po_set(po: dict, description: str | None, supplier_reference: str | No
     # description is where its number is noted, so the description alone
     # stays editable on a Complete order.
     only_description = (supplier_reference is None and currency is None
-                        and responsible is None and address is None)
+                        and responsible is None and address is None
+                        and target is None)
     return _po_changes(po, po, {"description": description,
                                 "supplier_reference": supplier_reference,
                                 "order_currency": currency,
                                 "responsible": responsible,
-                                "address": (address or {}).get("pk")},
+                                "address": (address or {}).get("pk"),
+                                "target_date": check_not_past(target, "target date")},
                        also_complete=only_description)
 
 
 def check_po_set_line(po: dict, line: dict, price: float | None,
-                      currency: str | None, notes: str | None) -> dict | None:
-    """Payload for one line's price and notes; None when nothing changes."""
+                      currency: str | None, notes: str | None,
+                      quantity: float | None = None,
+                      target: str | None = None) -> dict | None:
+    """Payload for one line; None when nothing changes."""
     if line.get("order") != po.get("pk"):
         raise CliError(f"line {line.get('pk')} is not on PO {po.get('reference')}")
+    if quantity is not None:
+        received = float(line.get("received") or 0)
+        if quantity <= 0:
+            raise CliError("quantity must be positive")
+        if quantity < received:
+            raise CliError(f"line {line.get('pk')} has {received:g} received; its "
+                           f"quantity cannot be {quantity:g}")
     return _po_changes(po, line, {"purchase_price": price,
                                   "purchase_price_currency": currency,
-                                  "notes": notes})
+                                  "notes": notes, "quantity": quantity,
+                                  "target_date": check_not_past(target, "target date")})
 
 
 def check_po_issue(po: dict, lines: list[dict], extra_lines: list[dict]):

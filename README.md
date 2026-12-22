@@ -110,9 +110,9 @@ force a reading. The tool never guesses between two matches.
 | `company show <ref>` | one company with its addresses and attachments |
 | `company list [--supplier] [--customer]`, `company parts <ref>` | companies; a supplier's parts |
 | `po list [--open] [--no-target-date] [--late] [--supplier] [--since]`, `po show <ref>` | purchase orders; one order with lines and attachments |
-| `build list [--since] [--part] [--open]`, `build show <ref>` | build orders; one build with its outputs |
+| `build list [--since] [--part] [--open] [--late]`, `build show <ref>` | build orders; one build with its outputs |
 | `build lines <ref>`, `build allocations <ref>` | BOM lines with required, allocated and consumed; allocated stock by line |
-| `so list [--open] [--customer]`, `so show <ref>` | sales orders; one order with lines and each shipment's state |
+| `so list [--open] [--customer] [--late]`, `so show <ref>` | sales orders; one order with lines and each shipment's state |
 | `location list [--search]`, `location show <ref>`, `project list [--search]` | stock locations; project codes |
 
 ## Write verbs
@@ -174,8 +174,10 @@ policy can hold each to its own format.
 | `po create --supplier C [--target D] [--reference] [--responsible G]` | company is a supplier and active; target date not in the past; reference unused |
 | `po add-line <ref> --supplier-part SP --quantity N --price X` | order open; the supplier part is the order supplier's and active |
 | `po add-extra <ref> --reference "…" --quantity N --price X` | order open |
-| `po set <ref> [--description] [--supplier-reference] [--currency] [--responsible] [--address PK]` | order open, or Complete where only the description changes; the address is the supplier's |
-| `po set-line <ref> --line L [--price] [--notes]` | order open; the line is on it |
+| `po set <ref> [--description] [--supplier-reference] [--currency] [--responsible] [--address PK] [--target]` | order open, or Complete where only the description changes; the address is the supplier's |
+| `po set-line <ref> --line L [--price] [--notes] [--quantity] [--target]` | order open; the line is on it; quantity not below what has been received |
+| `po set-extra <ref> --line PK [--reference] [--quantity] [--price] [--notes]` | order open; the line is on it |
+| `po hold <ref>` | order Pending or Placed. `po issue` takes it off hold |
 | `po issue <ref>` | order Pending or On Hold, with at least one line |
 | `po receive <ref> --line L --quantity N --location L [--batch \| --lot] [--serials] [--status]` | order Placed; never more than the line still awaits; a trackable part needs one serial per unit. Uses the server's receive action, so the line's received quantity rises as it does in the web UI |
 | `po attach <ref> <file>` | as `company attach` |
@@ -191,7 +193,13 @@ policy can hold each to its own format.
 | `build issue <ref>` | build Pending or On Hold |
 | `build add-outputs <ref> --serials S,S` | build in Production; serials not in use; no more outputs than the build has room for |
 | `build allocate <ref> --line L --stock S [--quantity N] [--output O]` | item is the line's part, in stock and OK; never more than the item has free or the line needs; a trackable line needs `--output` |
-| `build auto-allocate <ref>`, `build unallocate <ref> --line L` | build open |
+| `build auto-allocate <ref>`, `build unallocate <ref> --line L` | build open. The server's auto-allocation may take Attention or Damaged stock, which `build allocate` refuses |
+| `build set <ref> [--title] [--target] [--priority] [--destination]` | build not closed |
+| `build set-allocation <ref> --allocation PK --quantity N` | within what the item has free and the line needs; not a trackable line |
+| `build consume <ref> --line L` | build in Production; line untracked and allocated |
+| `build scrap-outputs <ref> --outputs S,S --location L --notes "…"` | outputs still in production. They become Rejected and allocated stock is consumed; this cannot be undone |
+| `build hold <ref>` | build Pending or Production. `build issue` takes it off hold |
+| `build attach <ref> <file>` | as `company attach` |
 | `build complete-outputs <ref> --outputs S,S --location L` | every enabled, required test template has a passing latest result on each output |
 | `build finish <ref>` | no output still in production; every tracked line allocated or consumed in full |
 
@@ -199,10 +207,14 @@ policy can hold each to its own format.
 
 | Command | Checked before sending |
 |---|---|
-| `so create --customer C [--target D]`, `so add-line`, `so issue`, `so set` | company is a customer; order open; a field is replaced, never cleared |
-| `so allocate <ref> --line L --serials S,S [--shipment N]` | shipment not yet checked or sent; each item is the line's part, in stock, OK and unallocated |
+| `so create --customer C [--target D]`, `so add-line`, `so add-extra`, `so issue`, `so set` | company is a customer; order open; a field is replaced, never cleared |
+| `so set-line`, `so set-extra <ref> --line L […]` | order open; quantity not below what is allocated or shipped |
+| `so hold <ref>` | order Pending or In Progress. `so issue` takes it off hold |
+| `so shipment-add <ref> [--shipment N] [--tracking T]` | order open; reference unused |
+| `so attach <ref> <file>` | as `company attach` |
+| `so allocate <ref> --line L (--serials S,S \| --stock S --quantity N) [--shipment N]` | shipment not yet checked or sent; each item is the line's part, in stock, OK and not over-allocated |
 | `so shipment-notes <ref> --shipment N --notes "…"` | order not closed |
-| `so shipment-set <ref> --shipment N [--tracking T] [--delivery-date D]` | tracking added but never changed after despatch; delivery date after the shipment date |
+| `so shipment-set <ref> --shipment N [--tracking T] [--delivery-date D] [--invoice] [--link] [--address PK]` | tracking added but never changed after despatch; delivery date after the shipment date; the address is the customer's and fixed after despatch |
 | `so shipment-check <ref> --shipment N [--uncheck]` | stock allocated; does not overwrite another user's check |
 | `so shipment-ship <ref> --shipment N --date D [--tracking T \| --no-tracking]` | shipment checked; every item in stock, finished and OK; a tracking number on record or `--no-tracking`. The stock goes to the customer and the tool cannot undo it |
 | `so complete <ref>` | every shipment sent, every line shipped in full |
@@ -233,8 +245,9 @@ the item back.
 ## What it does not do
 
 There is no delete, cancel or un-send, no completing an order or build
-short, and no creating or removing a shipment. Those are decisions, and
-they stay in the web UI.
+short, and no removing a shipment. Those are decisions, and they stay in
+the web UI. There is no sales-order auto-allocation, because the server's
+also picks stock that is not OK.
 
 It has no stock merge (it deletes the merged items and their history), no
 return orders yet, and nothing for part categories or pricing.
@@ -276,7 +289,7 @@ records where the verb has resolved them:
 | Event | Context |
 |---|---|
 | `po.create` | `supplier` |
-| `po.issue` | `po` |
+| `po.issue`, `po.hold`, `po.set-extra` | `po` |
 | `po.receive` | `po`, `line`, `part`, `serials` |
 | `stock.create` | `part`, `location`, `serials` |
 | `stock.set-batch`, `stock.set` | `item` |
@@ -288,9 +301,14 @@ records where the verb has resolved them:
 | `stock.convert` | `item`, `part` |
 | `location.set` | `location` |
 | `build.create` | `part` |
-| `build.issue` | `build` |
+| `build.issue`, `build.hold`, `build.set` | `build` |
+| `build.set-allocation` | `build`, `line`, `item` |
+| `build.consume` | `build`, `line` |
+| `build.scrap-outputs` | `build`, `outputs` |
 | `build.add-outputs` | `build`, `serials` |
 | `so.create` | `customer` |
+| `so.hold`, `so.add-extra`, `so.shipment-add` | `so` |
+| `so.set-line`, `so.set-extra` | `so`, `line` |
 | `so.allocate` | `so`, `line`, `shipment`, `items` |
 | `so.shipment-ship` | `so`, `shipment`, `allocations` |
 | `part.param-set` | `part` |

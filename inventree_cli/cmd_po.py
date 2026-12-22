@@ -63,12 +63,15 @@ def register(sub, flags):
     x.add_argument("--address", type=int,
                    help="pk of the supplier's address the order prints "
                         "(company show lists them)")
+    x.add_argument("--target", help="required-by date YYYY-MM-DD")
     x = s.add_parser("set-line", parents=[flags], help="change a line's price or notes (write)")
     x.add_argument("ref")
     x.add_argument("--line", required=True, help="line pk or SKU")
     x.add_argument("--price", type=float)
     x.add_argument("--currency")
     x.add_argument("--notes")
+    x.add_argument("--quantity", type=float)
+    x.add_argument("--target", help="required-by date YYYY-MM-DD")
     x = s.add_parser("issue", parents=[flags], help="Pending -> Placed (write)")
     x.add_argument("ref")
     x = s.add_parser("pdf", parents=[flags],
@@ -97,6 +100,16 @@ def register(sub, flags):
                                  "goes in the batch field")
     x.add_argument("--serials", help="comma-separated, one per unit, for a trackable part")
     x.add_argument("--status", default="ok", help="stock status, default ok")
+    x = s.add_parser("hold", parents=[flags], help="put an order on hold (write)")
+    x.add_argument("ref")
+    x = s.add_parser("set-extra", parents=[flags], help="change a non-stock line (write)")
+    x.add_argument("ref")
+    x.add_argument("--line", required=True, type=int, help="extra line pk")
+    x.add_argument("--reference")
+    x.add_argument("--quantity", type=float)
+    x.add_argument("--price", type=float)
+    x.add_argument("--currency")
+    x.add_argument("--notes")
     return s
 
 
@@ -234,7 +247,7 @@ def set_(c, a):
         if address is None:
             raise CliError(f"no company address with pk {a.address}")
     payload = validate.check_po_set(po, a.description, a.supplier_reference,
-                                    a.currency, owner, address)
+                                    a.currency, owner, address, a.target)
     if payload is None:
         return print(f"{_label(po)}: unchanged")
     for key in payload:
@@ -246,7 +259,8 @@ def set_(c, a):
 def set_line(c, a):
     po = resolve.po(c, a.ref)
     line = _line(c, po, a.line)
-    payload = validate.check_po_set_line(po, line, a.price, a.currency, a.notes)
+    payload = validate.check_po_set_line(po, line, a.price, a.currency, a.notes,
+                                         a.quantity, a.target)
     if payload is None:
         return print(f"{_label(po)}: line {line['pk']} unchanged")
     for key in payload:
@@ -365,6 +379,34 @@ def _late(r):
     return False
 
 
+def hold(c, a):
+    po = resolve.po(c, a.ref)
+    common.hold(c, "order/po/", po, {10, 20}, validate.PO_STATUS, "PO", _label(po),
+                {"po": po})
+
+
+def set_extra(c, a):
+    po = resolve.po(c, a.ref)
+    _, extra = _lines(c, po)
+    hits = [ln for ln in extra if ln.get("pk") == a.line]
+    if not hits:
+        raise CliError(f"extra line {a.line} is not on {po['reference']}")
+    validate.check_status(po, validate.PO_OPEN, validate.PO_STATUS, "PO", "editing a line")
+    validate.check_price(a.price)
+    if a.quantity is not None and a.quantity <= 0:
+        raise CliError("quantity must be positive")
+    payload = validate.check_field_changes(hits[0], {
+        "reference": a.reference, "quantity": a.quantity, "price": a.price,
+        "price_currency": a.currency, "notes": a.notes})
+    if payload is None:
+        return print(f"{_label(po)}: extra line {a.line} unchanged")
+    for key in payload:
+        print(f"current: {key} = {hits[0].get(key)!r}")
+    c.write("PATCH", f"order/po-extra-line/{a.line}/", {"order": po["pk"], **payload},
+            target=f"{_label(po)}: extra line {a.line}",
+            record_url=f"order/po-extra-line/{a.line}/", context={"po": po})
+
+
 VERBS = {
     "list": list_,
     "show": show,
@@ -378,4 +420,6 @@ VERBS = {
     "complete": complete,
     "attach": attach,
     "receive": receive,
+    "hold": hold,
+    "set-extra": set_extra,
 }

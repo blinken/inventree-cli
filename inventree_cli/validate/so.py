@@ -4,6 +4,8 @@ import datetime as dt
 import re
 
 from .. import CliError
+from .common import (check_field_changes, check_not_past, check_price,
+                     check_status)
 from .common import SO_STATUS, STOCK_STATUS, _so_text, _status_text, check_notes, not_future, parse_date
 
 
@@ -92,13 +94,8 @@ def check_so_issue(so: dict, lines: list[dict]):
         raise CliError(f"SO {so.get('reference')} has no lines")
 
 
-def check_so_allocate(so: dict, line: dict, shipment: dict, items: list[dict],
-                      accepted: int | None = None):
-    """Serialised stock items onto one line, into one open shipment. Each
-    item is the line's part, in stock, status OK and not allocated; the
-    total never exceeds what the line still needs. `accepted` is the one
-    other stock status the caller has put under a recorded concession
-    (check_concession); items in it are allocated like OK stock."""
+def _check_allocation_open(so: dict, line: dict, shipment: dict):
+    """The order, line and shipment can take an allocation."""
     if so.get("status") not in (10, 15, 25):
         raise CliError(f"SO {so.get('reference')} is not open for allocation")
     if line.get("order") != so.get("pk"):
@@ -111,6 +108,46 @@ def check_so_allocate(so: dict, line: dict, shipment: dict, items: list[dict],
         raise CliError(f"shipment {shipment.get('reference')} has been checked, and "
                        "this allocation would change what was checked; withdraw the "
                        "check (so shipment-check --uncheck), allocate, then check it again")
+
+
+def _still_needed(line: dict) -> float:
+    return ((line.get("quantity") or 0) - (line.get("allocated") or 0)
+            - (line.get("shipped") or 0))
+
+
+def check_so_allocate_quantity(so: dict, line: dict, shipment: dict, item: dict,
+                               quantity: float, accepted: int | None = None):
+    """A quantity of one unserialised stock item onto a line."""
+    _check_allocation_open(so, line, shipment)
+    name = item.get("pk")
+    if item.get("serial"):
+        raise CliError(f"stock pk {name} is serialised; use --serials")
+    if item.get("part") != line.get("part"):
+        raise CliError(f"stock pk {name} is part {item.get('part')}, line is part "
+                       f"{line.get('part')}")
+    if not item.get("in_stock", True):
+        raise CliError(f"stock pk {name} is not in stock")
+    if item.get("status") != STOCK_STATUS["ok"] and item.get("status") != accepted:
+        raise CliError("cannot allocate: "
+                       + _not_releasable(f"stock pk {name}", item.get("status"), accepted))
+    free = float(item.get("quantity") or 0) - float(item.get("allocated") or 0)
+    if quantity <= 0:
+        raise CliError("quantity must be positive")
+    if quantity > free:
+        raise CliError(f"stock pk {name} has {free:g} free; cannot allocate {quantity:g}")
+    if quantity > _still_needed(line):
+        raise CliError(f"line {line.get('pk')} needs {_still_needed(line):g} more; "
+                       f"cannot allocate {quantity:g}")
+
+
+def check_so_allocate(so: dict, line: dict, shipment: dict, items: list[dict],
+                      accepted: int | None = None):
+    """Serialised stock items onto one line, into one open shipment. Each
+    item is the line's part, in stock, status OK and not allocated; the
+    total never exceeds what the line still needs. `accepted` is the one
+    other stock status the caller has put under a recorded concession
+    (check_concession); items in it are allocated like OK stock."""
+    _check_allocation_open(so, line, shipment)
     if not items:
         raise CliError("no stock items given")
     problems = []
@@ -126,7 +163,7 @@ def check_so_allocate(so: dict, line: dict, shipment: dict, items: list[dict],
             problems.append(f"{name} is already allocated")
     if problems:
         raise CliError("cannot allocate: " + "; ".join(problems))
-    remaining = (line.get("quantity") or 0) - (line.get("allocated") or 0) - (line.get("shipped") or 0)
+    remaining = _still_needed(line)
     if len(items) > remaining:
         raise CliError(f"{len(items)} item(s) given; line {line.get('pk')} needs {remaining:g} more")
 
@@ -207,8 +244,10 @@ def check_concession(status: str | None, ref: str | None) -> int | None:
 
 def check_shipment_set(so: dict, shipment: dict, tracking: str | None,
                        delivery_date: str | None,
-                       today: dt.date | None = None) -> dict | None:
-    """Payload recording a tracking number or a delivery date; None when
+                       today: dt.date | None = None, invoice: str | None = None,
+                       link: str | None = None,
+                       address: dict | None = None) -> dict | None:
+    """Payload recording a shipment's details; None when
     nothing changes. The tracking number may be replaced until the
     shipment is sent, and added after; a number recorded on a sent
     shipment, and any recorded delivery date, are corrected in the web UI.
@@ -218,7 +257,7 @@ def check_shipment_set(so: dict, shipment: dict, tracking: str | None,
     if so.get("status") not in SHIPMENT_RECORDABLE:
         raise CliError(f"{so.get('reference')} is {_so_text(so)}; shipment details are "
                        "recorded on an issued order, until it closes")
-    if tracking is None and delivery_date is None:
+    if all(v is None for v in (tracking, delivery_date, invoice, link, address)):
         raise CliError("nothing to set")
     ref = shipment.get("reference")
     sent = shipment.get("shipment_date")
@@ -244,6 +283,23 @@ def check_shipment_set(so: dict, shipment: dict, tracking: str | None,
                            "correct a recorded delivery date in the web UI")
         if not current:
             payload["delivery_date"] = d.isoformat()
+    for field, value in (("invoice_number", invoice), ("link", link)):
+        if value is None:
+            continue
+        value = value.strip()
+        if not value:
+            raise CliError(f"{field} is empty; a field is replaced, never cleared, "
+                           "by this tool")
+        if value != (shipment.get(field) or ""):
+            payload[field] = value
+    if address is not None:
+        if address.get("company") != so.get("customer"):
+            raise CliError(f"address {address.get('pk')} is not an address of this "
+                           "order's customer")
+        if address.get("pk") != shipment.get("shipment_address"):
+            if sent:
+                raise CliError(f"shipment {ref} has been sent; its address is fixed")
+            payload["shipment_address"] = address.get("pk")
     return payload or None
 
 
@@ -372,3 +428,46 @@ def check_so_complete(so: dict, lines: list[dict], shipments: list[dict]) -> dic
     if not lines:
         raise CliError(f"{so.get('reference')} has no lines")
     return {"accept_incomplete": False}
+
+
+def check_shipment_add(so: dict, reference: str | None, tracking: str | None,
+                       existing: list[dict]) -> dict:
+    """Payload for a further shipment on an open order. The default
+    reference is the next number."""
+    if so.get("status") not in SO_EDITABLE:
+        raise CliError(f"SO {so.get('reference')} is {_so_text(so)}; a shipment is "
+                       "added while Pending, In Progress or On Hold")
+    used = [str(s.get("reference")) for s in existing]
+    if reference is None:
+        reference = str(max((int(r) for r in used if r.isdigit()), default=0) + 1)
+    reference = reference.strip()
+    if not reference:
+        raise CliError("shipment reference is empty")
+    if reference in used:
+        raise CliError(f"{so.get('reference')} already has shipment {reference!r}")
+    payload = {"order": so.get("pk"), "reference": reference}
+    if tracking is not None:
+        payload["tracking_number"] = check_tracking(tracking)
+    return payload
+
+
+def check_so_line_set(so: dict, line: dict, quantity: float | None,
+                      price: float | None, currency: str | None, notes: str | None,
+                      target: str | None) -> dict | None:
+    """Payload for a part or extra line of a sales order."""
+    check_status(so, SO_EDITABLE, SO_STATUS, "SO", "editing a line")
+    if line.get("order") != so.get("pk"):
+        raise CliError(f"line {line.get('pk')} is not on {so.get('reference')}")
+    if quantity is not None:
+        committed = float(line.get("allocated") or 0) + float(line.get("shipped") or 0)
+        if quantity <= 0:
+            raise CliError("quantity must be positive")
+        if quantity < committed:
+            raise CliError(f"line {line.get('pk')} has {committed:g} allocated or "
+                           f"shipped; its quantity cannot be {quantity:g}")
+    check_price(price)
+    price_field = "sale_price" if "sale_price" in line else "price"
+    return check_field_changes(line, {
+        "quantity": quantity, price_field: price,
+        f"{price_field}_currency": currency, "notes": notes,
+        "target_date": check_not_past(target, "target date")})

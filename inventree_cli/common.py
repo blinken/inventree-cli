@@ -44,3 +44,11 @@ def fetch_output(c, resp: dict, out: Path, what: str):
                        f"{resp.get('errors') or 'not complete after 30 s'}")
     c.download(resp["output"], out)
     print(f"wrote {out}")
+
+
+def hold(c, url: str, record: dict, allowed, names: dict, what: str, label: str,
+         context: dict):
+    """Put an order or build on hold. Its issue verb takes it off again."""
+    validate.check_status(record, allowed, names, what, "a hold")
+    c.write("POST", f"{url}{record['pk']}/hold/", {}, target=f"{label} -> On Hold",
+            record_url=f"{url}{record['pk']}/", context=context)

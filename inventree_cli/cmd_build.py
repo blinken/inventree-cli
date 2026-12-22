@@ -1,4 +1,5 @@
 from . import CliError, resolve, validate
+from . import common as common_steps
 from .output import emit_json, kv, table
 
 COLS = [("pk", "pk", 6), ("ref", "reference", 9), ("part", "part_name", 30),
@@ -29,6 +30,8 @@ def register(sub, common):
     x.add_argument("--since", help="created on or after YYYY-MM-DD")
     x.add_argument("--part", help="pk, IPN or name")
     x.add_argument("--open", action="store_true")
+    x.add_argument("--late", action="store_true",
+                   help="completed after target, or open and past target")
     x = s.add_parser("show", parents=[common], help="one build with its outputs")
     x.add_argument("ref")
     x = s.add_parser("lines", parents=[common],
@@ -89,6 +92,35 @@ def register(sub, common):
     x.add_argument("--target", help="target completion date")
     x.add_argument("--project-code", help="project code pk")
     x.add_argument("--reference", help="default: next in sequence")
+    x = s.add_parser("hold", parents=[common], help="put a build on hold (write)")
+    x.add_argument("ref")
+    x = s.add_parser("set", parents=[common],
+                     help="change title, target date, priority or destination (write)")
+    x.add_argument("ref")
+    x.add_argument("--title")
+    x.add_argument("--target", help="target completion date YYYY-MM-DD")
+    x.add_argument("--priority", type=int)
+    x.add_argument("--destination", help="location for completed outputs")
+    x = s.add_parser("set-allocation", parents=[common],
+                     help="change the quantity of one allocation (write)")
+    x.add_argument("ref")
+    x.add_argument("--allocation", required=True, type=int,
+                   help="allocation pk, from build allocations")
+    x.add_argument("--quantity", required=True, type=float)
+    x = s.add_parser("consume", parents=[common],
+                     help="consume an untracked line's allocated stock now (write)")
+    x.add_argument("ref")
+    x.add_argument("--line", required=True, help="build line pk, or the component part")
+    x.add_argument("--notes", default="")
+    x = s.add_parser("scrap-outputs", parents=[common],
+                     help="scrap incomplete outputs as Rejected; cannot be undone (write)")
+    x.add_argument("ref")
+    x.add_argument("--outputs", required=True, help="comma-separated output serials")
+    x.add_argument("--location", required=True, help="where the scrap goes")
+    x.add_argument("--notes", required=True, help="why")
+    x = s.add_parser("attach", parents=[common], help="upload a file to a build (write)")
+    x.add_argument("ref")
+    common_steps.attach_parser(x)
     return s
 
 
@@ -134,6 +166,8 @@ def list_(c, a):
     rows = c.list("build/", limit=a.limit, ordering="-reference", **params)
     if a.since:
         rows = [r for r in rows if (r.get("creation_date") or "") >= a.since]
+    if a.late:
+        rows = [r for r in rows if validate.is_late(r, "completion_date", {10, 20, 25})]
     emit_json(rows) if a.json else table(rows, COLS, a.wide)
 
 
@@ -200,10 +234,7 @@ def add_outputs(c, a):
 
 def complete_outputs(c, a):
     b = resolve.build(c, a.ref)
-    outputs = [resolve.stock(c, f"serial:{s.strip()}")
-               for s in a.outputs.split(",") if s.strip()]
-    if len({o["pk"] for o in outputs}) != len(outputs):
-        raise CliError("an output is listed twice")
+    outputs = _outputs(c, a.outputs)
     templates = c.list("part/test-template/", limit=200, part=b["part"])
     results = {o["pk"]: c.list("stock/test/", limit=200, stock_item=o["pk"])
                for o in outputs}
@@ -322,6 +353,94 @@ def allocate(c, a):
             target=target, record_url=f"build/line/{line['pk']}/")
 
 
+def hold(c, a):
+    b = resolve.build(c, a.ref)
+    common_steps.hold(c, "build/", b, {10, 20}, validate.BUILD_STATUS, "build",
+                      _label(b), {"build": b})
+
+
+def set_(c, a):
+    b = resolve.build(c, a.ref)
+    validate.check_status(b, {10, 20, 25}, validate.BUILD_STATUS, "build", "editing it")
+    if a.priority is not None and a.priority < 0:
+        raise CliError("priority must not be negative")
+    destination = None
+    if a.destination:
+        loc = resolve.location(c, a.destination)
+        validate.check_location(loc)
+        destination = loc["pk"]
+    payload = validate.check_field_changes(b, {
+        "title": a.title, "priority": a.priority, "destination": destination,
+        "target_date": validate.check_not_past(a.target, "target date")})
+    if payload is None:
+        print(f"no change: {b['reference']} already reads as given")
+        return
+    for k, v in payload.items():
+        print(f"{k}: {b.get(k)!r} -> {v!r}")
+    c.write("PATCH", f"build/{b['pk']}/", payload,
+            target=f"{_label(b)}: " + ", ".join(payload),
+            record_url=f"build/{b['pk']}/", context={"build": b})
+
+
+def set_allocation(c, a):
+    b = resolve.build(c, a.ref)
+    allocation = c.get_or_none(f"build/item/{a.allocation}/")
+    if allocation is None:
+        raise CliError(f"no allocation with pk {a.allocation}")
+    line = c.get(f"build/line/{allocation['build_line']}/")
+    item = c.get(f"stock/{allocation['stock_item']}/")
+    validate.check_build_set_allocation(b, line, item, allocation, a.quantity)
+    if float(allocation["quantity"]) == a.quantity:
+        print(f"no change: allocation {a.allocation} is already {a.quantity:g}")
+        return
+    c.write("PATCH", f"build/item/{a.allocation}/", {"quantity": a.quantity},
+            target=f"{_label(b)}: allocation {a.allocation} "
+                   f"{float(allocation['quantity']):g} -> {a.quantity:g}",
+            record_url=f"build/item/{a.allocation}/",
+            context={"build": b, "line": line, "item": item})
+
+
+def consume(c, a):
+    b = resolve.build(c, a.ref)
+    line = _line(c, b, a.line)
+    validate.check_build_consume(b, line)
+    c.write("POST", f"build/{b['pk']}/consume/",
+            {"lines": [{"build_line": line["pk"]}], "notes": a.notes},
+            target=f"{_label(b)}: consume {line['allocated']:g} allocated to line "
+                   f"{line['pk']} {(line.get('part_detail') or {}).get('name')}",
+            record_url=f"build/line/{line['pk']}/", context={"build": b, "line": line})
+
+
+def _outputs(c, spec: str) -> list[dict]:
+    outputs = [resolve.stock(c, f"serial:{s.strip()}")
+               for s in spec.split(",") if s.strip()]
+    if len({o["pk"] for o in outputs}) != len(outputs):
+        raise CliError("an output is listed twice")
+    return outputs
+
+
+def scrap_outputs(c, a):
+    b = resolve.build(c, a.ref)
+    outputs = _outputs(c, a.outputs)
+    notes = validate.check_build_scrap(b, outputs, a.notes)
+    loc = resolve.location(c, a.location)
+    validate.check_location(loc)
+    names = ", ".join(str(o.get("serial")) for o in outputs)
+    print("warning: scrapping cannot be undone; allocated stock is consumed")
+    c.write("POST", f"build/{b['pk']}/scrap-outputs/",
+            {"outputs": [{"output": o["pk"], "quantity": float(o.get("quantity") or 1)}
+                         for o in outputs],
+             "location": loc["pk"], "notes": notes, "discard_allocations": False},
+            target=f"{_label(b)}: scrap output(s) {names} into {loc.get('pathstring')}",
+            record_url=[f"stock/{o['pk']}/" for o in outputs],
+            context={"build": b, "outputs": outputs})
+
+
+def attach(c, a):
+    b = resolve.build(c, a.ref)
+    common_steps.attach(c, a, "build", b["pk"], f"build {b['reference']}")
+
+
 VERBS = {
     "list": list_,
     "show": show,
@@ -336,4 +455,10 @@ VERBS = {
     "allocate": allocate,
     "auto-allocate": auto_allocate,
     "unallocate": unallocate,
+    "hold": hold,
+    "set": set_,
+    "set-allocation": set_allocation,
+    "consume": consume,
+    "scrap-outputs": scrap_outputs,
+    "attach": attach,
 }
