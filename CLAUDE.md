@@ -74,7 +74,8 @@ comments, help text, commit messages and this file.
 | `inventree_cli/output.py` | table, key/value and JSON output |
 | `inventree_cli/testing.py` | `FakeClient`, `run`, `refused`; public, for testing a policy offline |
 | `inventree_cli/cmd_part.py` | `part`: show, list, create, BOM, parameters, test templates |
-| `inventree_cli/cmd_stock.py` | `stock`: show, list, create, status, batch, split, move, attach, label |
+| `inventree_cli/common.py` | steps several nouns share: attachments, rendered output |
+| `inventree_cli/cmd_stock/` | `stock`: `read`, `quantity`, `fields`, `structure`, `labels`; `shared` holds columns and the item's description |
 | `inventree_cli/cmd_test.py` | `test`: add a test result |
 | `inventree_cli/cmd_company.py` | `company`: show, list, create, supplier parts, addresses, attachments |
 | `inventree_cli/cmd_po.py` | `po`: purchase orders, goods receipt, PDF |

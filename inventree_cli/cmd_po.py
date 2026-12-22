@@ -1,7 +1,7 @@
 import time
 from pathlib import Path
 
-from . import CliError, resolve, validate
+from . import CliError, common, resolve, validate
 from .output import emit_json, kv, table
 
 COLS = [("pk", "pk", 6), ("ref", "reference", 9), ("supplier", "supplier_name", 24),
@@ -16,19 +16,19 @@ LINE_COLS = [("pk", "pk", 6), ("sku", "sku", 24), ("part", "internal_part_name",
              ("target", "target_date"), ("notes", "notes", 40)]
 
 
-def register(sub, common):
+def register(sub, flags):
     p = sub.add_parser("po", help="purchase orders")
     s = p.add_subparsers(dest="verb", required=True)
-    x = s.add_parser("list", parents=[common], help="list purchase orders")
+    x = s.add_parser("list", parents=[flags], help="list purchase orders")
     x.add_argument("--open", action="store_true", help="Pending, Placed, On Hold")
     x.add_argument("--no-target-date", action="store_true")
     x.add_argument("--late", action="store_true",
                    help="completed after target, or open and past target")
     x.add_argument("--supplier")
     x.add_argument("--since", help="created on or after YYYY-MM-DD")
-    x = s.add_parser("show", parents=[common], help="one order with its lines")
+    x = s.add_parser("show", parents=[flags], help="one order with its lines")
     x.add_argument("ref")
-    x = s.add_parser("create", parents=[common], help="create a Pending order (write)")
+    x = s.add_parser("create", parents=[flags], help="create a Pending order (write)")
     x.add_argument("--supplier", required=True, help="pk or name")
     x.add_argument("--target", help="required-by date YYYY-MM-DD")
     x.add_argument("--reference", help="default: next in sequence")
@@ -39,7 +39,7 @@ def register(sub, common):
     x.add_argument("--responsible",
                    help="owner group responsible for the order; default: the "
                         "configured group, else the token's user")
-    x = s.add_parser("add-line", parents=[common], help="add a supplier-part line (write)")
+    x = s.add_parser("add-line", parents=[flags], help="add a supplier-part line (write)")
     x.add_argument("ref")
     x.add_argument("--supplier-part", required=True, help="pk or SKU")
     x.add_argument("--quantity", required=True, type=float)
@@ -47,14 +47,14 @@ def register(sub, common):
     x.add_argument("--currency", help="default: the configured currency, "
                                       "else the server's")
     x.add_argument("--notes", default="")
-    x = s.add_parser("add-extra", parents=[common], help="add a non-stock line (write)")
+    x = s.add_parser("add-extra", parents=[flags], help="add a non-stock line (write)")
     x.add_argument("ref")
     x.add_argument("--reference", required=True, help="line description")
     x.add_argument("--quantity", required=True, type=float)
     x.add_argument("--price", required=True, type=float)
     x.add_argument("--currency", help="default: the configured currency, "
                                       "else the server's")
-    x = s.add_parser("set", parents=[common], help="change header fields (write)")
+    x = s.add_parser("set", parents=[flags], help="change header fields (write)")
     x.add_argument("ref")
     x.add_argument("--description")
     x.add_argument("--supplier-reference")
@@ -63,29 +63,29 @@ def register(sub, common):
     x.add_argument("--address", type=int,
                    help="pk of the supplier's address the order prints "
                         "(company show lists them)")
-    x = s.add_parser("set-line", parents=[common], help="change a line's price or notes (write)")
+    x = s.add_parser("set-line", parents=[flags], help="change a line's price or notes (write)")
     x.add_argument("ref")
     x.add_argument("--line", required=True, help="line pk or SKU")
     x.add_argument("--price", type=float)
     x.add_argument("--currency")
     x.add_argument("--notes")
-    x = s.add_parser("issue", parents=[common], help="Pending -> Placed (write)")
+    x = s.add_parser("issue", parents=[flags], help="Pending -> Placed (write)")
     x.add_argument("ref")
-    x = s.add_parser("pdf", parents=[common],
+    x = s.add_parser("pdf", parents=[flags],
                      help="render the order on its report template and save the PDF (write)")
     x.add_argument("ref")
     x.add_argument("--template", default="InvenTree Purchase Order",
                    help="report template name or pk")
     x.add_argument("-o", "--output", help="PDF to write (default: PurchaseOrder-<ref>.pdf)")
-    x = s.add_parser("complete", parents=[common], help="Placed -> Complete when fully received (write)")
+    x = s.add_parser("complete", parents=[flags], help="Placed -> Complete when fully received (write)")
     x.add_argument("ref")
-    x = s.add_parser("attach", parents=[common],
+    x = s.add_parser("attach", parents=[flags],
                      help="upload a supplier document to an order (write)")
     x.add_argument("ref")
     x.add_argument("file")
     x.add_argument("--comment", default="")
     x.add_argument("--as", dest="upload_name", help="filename to store under")
-    x = s.add_parser("receive", parents=[common],
+    x = s.add_parser("receive", parents=[flags],
                      help="receive one stock item against a line (write)")
     x.add_argument("ref")
     x.add_argument("--line", required=True, help="line pk or SKU")
@@ -285,17 +285,8 @@ def pdf(c, a):
                    target=f"{_label(po)}: PDF on template {tpl['name']!r}")
     if resp is None:
         return
-    for _ in range(30):
-        if resp.get("complete") or resp.get("output"):
-            break
-        time.sleep(1)
-        resp = c.get(f"data-output/{resp['pk']}/")
-    if not resp.get("output"):
-        raise CliError(f"report output {resp.get('pk')} has no file: "
-                       f"{resp.get('errors') or 'not complete after 30 s'}")
     out = Path(a.output or f"PurchaseOrder-{po['reference']}.pdf")
-    c.download(resp["output"], out)
-    print(f"wrote {out}")
+    common.fetch_output(c, resp, out, "report")
     # The copy on the order is the point-in-time snapshot of what was
     # issued. The template normally attaches it; where it has not,
     # the saved file is attached so the snapshot always exists.
@@ -325,24 +316,7 @@ def complete(c, a):
 
 def attach(c, a):
     po = resolve.po(c, a.ref)
-    path = Path(a.file)
-    name = a.upload_name or path.name
-    existing = c.list("attachment/", limit=200, model_type="purchaseorder",
-                      model_id=po["pk"])
-    size = path.stat().st_size if path.exists() else 0
-    if not validate.check_attachment(path.exists(), size, name,
-                                     [e.get("filename") for e in existing]):
-        print(f"skip: {name} already attached to {po['reference']}")
-        return
-    payload = {"model_type": "purchaseorder", "model_id": po["pk"],
-               "comment": a.comment}
-    if not c.apply:
-        c.write("POST", "attachment/", payload, target=_label(po),
-                files={"attachment": (name, None)})
-        return
-    with path.open("rb") as fo:
-        c.write("POST", "attachment/", payload, target=_label(po),
-                files={"attachment": (name, fo)})
+    common.attach(c, a, "purchaseorder", po["pk"], _label(po), po["reference"])
 
 
 def receive(c, a):

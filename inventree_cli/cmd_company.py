@@ -1,20 +1,18 @@
-from pathlib import Path
-
-from . import resolve, validate
+from . import common, resolve, validate
 from .output import emit_json, kv, table
 
 
-def register(sub, common):
+def register(sub, flags):
     p = sub.add_parser("company", help="suppliers and customers")
     s = p.add_subparsers(dest="verb", required=True)
-    x = s.add_parser("show", parents=[common], help="one company by pk or name")
+    x = s.add_parser("show", parents=[flags], help="one company by pk or name")
     x.add_argument("ref")
-    x = s.add_parser("list", parents=[common], help="list companies")
+    x = s.add_parser("list", parents=[flags], help="list companies")
     x.add_argument("--supplier", action="store_true")
     x.add_argument("--customer", action="store_true")
-    x = s.add_parser("parts", parents=[common], help="parts supplied by a company")
+    x = s.add_parser("parts", parents=[flags], help="parts supplied by a company")
     x.add_argument("ref")
-    x = s.add_parser("part-add", parents=[common],
+    x = s.add_parser("part-add", parents=[flags],
                      help="record that a supplier supplies a part (write)")
     x.add_argument("ref", help="supplier")
     x.add_argument("--part", required=True, help="pk, IPN or name")
@@ -25,13 +23,13 @@ def register(sub, common):
     x.add_argument("--maker", action="store_true",
                    help="the supplier also makes the part: record the "
                         "manufacturer part too, with the same number")
-    x = s.add_parser("attach", parents=[common],
+    x = s.add_parser("attach", parents=[flags],
                      help="upload a file to a company record (write)")
     x.add_argument("ref")
     x.add_argument("file")
     x.add_argument("--comment", default="")
     x.add_argument("--as", dest="upload_name", help="filename to store under")
-    x = s.add_parser("address-add", parents=[common],
+    x = s.add_parser("address-add", parents=[flags],
                      help="add a postal address to a company record (write)")
     x.add_argument("ref")
     x.add_argument("--title", required=True, help="e.g. 'Head Office'")
@@ -44,7 +42,7 @@ def register(sub, common):
     x.add_argument("--primary", action="store_true",
                    help="the address the purchase order prints; refused if "
                         "the company already has a primary address")
-    x = s.add_parser("create", parents=[common],
+    x = s.add_parser("create", parents=[flags],
                      help="create a supplier record (write)")
     x.add_argument("--name", required=True)
     x.add_argument("--website", default="")
@@ -142,25 +140,8 @@ def part_add(c, a):
 
 def attach(c, a):
     co = resolve.company(c, a.ref)
-    path = Path(a.file)
-    name = a.upload_name or path.name
-    existing = c.list("attachment/", limit=200, model_type="company",
-                      model_id=co["pk"])
-    size = path.stat().st_size if path.exists() else 0
-    if not validate.check_attachment(path.exists(), size, name,
-                                     [e.get("filename") for e in existing]):
-        print(f"skip: {name} already attached to {co['name']}")
-        return
-    payload = {"model_type": "company", "model_id": co["pk"],
-               "comment": a.comment}
-    target = f"company {co['pk']} {co['name']}"
-    if not c.apply:
-        c.write("POST", "attachment/", payload, target=target,
-                files={"attachment": (name, None)})
-        return
-    with path.open("rb") as fo:
-        c.write("POST", "attachment/", payload, target=target,
-                files={"attachment": (name, fo)})
+    common.attach(c, a, "company", co["pk"], f"company {co['pk']} {co['name']}",
+                  co["name"])
 
 
 def address_add(c, a):
