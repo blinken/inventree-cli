@@ -89,6 +89,8 @@ comments, help text, commit messages and this file.
 | `tests/test_policy.py` | what a policy is told; where policy or defaults change behaviour |
 | `tests/test_shipments.py` | shipment life cycle, order completion, concessions |
 | `tests/test_validate.py` | the other checks in `validate.py` |
+| `tests/conftest.py` | holds every FakeClient request to the published API schema |
+| `tests/api_511.json`, `tests/make_contract.py` | the schema's fields and filters, and the script that rebuilds them |
 | `pyproject.toml` | packaging metadata and version |
 | `MANIFEST.in`, `.gitattributes` | keep this file out of the source distribution and source archives |
 | `.github/workflows/test.yml` | pytest on Python 3.11 to 3.13 |
