@@ -216,9 +216,11 @@ def add_line(c, a):
     payload = {"order": po["pk"], "part": sp["pk"], "quantity": a.quantity,
                "purchase_price": a.price,
                "purchase_price_currency": a.currency or c.config.currency,
-               # else the server adds the quantity to a like line and
-               # drops this price and note
-               "notes": a.notes, "merge_items": False}
+               "notes": a.notes,
+               # else the server replaces the price from the supplier's price
+               # breaks, or adds the quantity to a like line and drops this
+               # price and note (1.4.1 source, 2026-12-22)
+               "auto_pricing": False, "merge_items": False}
     if not payload["purchase_price_currency"]:
         del payload["purchase_price_currency"]
     c.write("POST", "order/po-line/", payload,

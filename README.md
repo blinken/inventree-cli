@@ -228,7 +228,7 @@ the record, so they are writes. `--apply` saves the PDF.
 | Command | Checked before sending |
 |---|---|
 | `po create --supplier C [--target D] [--reference] [--responsible G]` | company is a supplier and active; target date not in the past; reference unused |
-| `po add-line <ref> --supplier-part SP --quantity N --price X` | order open; the supplier part is the order supplier's and active. Always a new line, never merged into one already there |
+| `po add-line <ref> --supplier-part SP --quantity N --price X` | order open; the supplier part is the order supplier's and active. Always a new line, never merged into one already there, at the price given |
 | `po add-extra <ref> --reference "…" --quantity N --price X` | order open |
 | `po set <ref> [--description] [--supplier-reference] [--currency] [--responsible] [--address PK] [--target]` | order open, or Complete where only the description changes; the address is the supplier's |
 | `po set-line <ref> --line L [--price] [--notes] [--quantity] [--target]` | order open; the line is on it; quantity not below what has been received. The price stays unless `--price` is given |

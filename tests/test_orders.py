@@ -174,7 +174,7 @@ def test_a_second_purchase_line_is_not_merged_into_the_first(records):
     assert sent("po", "add-line", "1", "--supplier-part", "W-1", "--quantity", "2",
                 "--price", "3")[3] == {
         "order": 51, "part": 314, "quantity": 2.0, "purchase_price": 3.0, "notes": "",
-        "merge_items": False}
+        "auto_pricing": False, "merge_items": False}
 
 
 def build_line(**over):
