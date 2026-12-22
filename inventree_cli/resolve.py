@@ -163,6 +163,10 @@ def so(c: Client, ref: str) -> dict:
     return _order(c, "order/so/", ref, "sales order", "SO-")
 
 
+def ro(c: Client, ref: str) -> dict:
+    return _order(c, "order/ro/", ref, "return order", "RMA-")
+
+
 def build(c: Client, ref: str) -> dict:
     return _order(c, "build/", ref, "build order", "BO-")
 

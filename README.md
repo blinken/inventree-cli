@@ -2,7 +2,7 @@
 
 A command-line tool for [InvenTree](https://inventree.org), for work
 that is scripted or handed to an AI agent: purchase orders, goods
-receipt, builds, test results, sales orders and shipments.
+receipt, stock, builds, test results, sales orders, shipments and returns.
 
 It is built around one caution. InvenTree's API will do whatever a
 script asks, and much of it cannot be undone. So every write here is a
@@ -184,6 +184,20 @@ policy can hold each to its own format.
 | `po pdf <ref> [--template T] [-o FILE]` | template enabled. `--apply` saves the PDF and makes sure a copy is attached to the order |
 | `po complete <ref>` | order Placed, every line fully received |
 
+### Return orders
+
+| Command | Checked before sending |
+|---|---|
+| `ro create --customer C [--target D]` | company is a customer and active; reference unused |
+| `ro add-line <ref> --item S [--quantity N]` | order open; the stock is with its customer and not already on the order |
+| `ro add-extra <ref> --reference "…" --quantity N`, `ro set <ref> […]` | order open |
+| `ro issue <ref>`, `ro hold <ref>` | state allows it; issue needs a line |
+| `ro receive <ref> --line PK --location L [--status S]` | order In Progress; line not yet received. The stock arrives Quarantined unless `--status` says otherwise |
+| `ro complete <ref>` | every line received |
+| `ro attach <ref> <file>` | as `company attach` |
+
+`ro list [--open] [--customer]` and `ro show <ref>` read them.
+
 ### Build orders
 
 | Command | Checked before sending |
@@ -249,8 +263,7 @@ short, and no removing a shipment. Those are decisions, and they stay in
 the web UI. There is no sales-order auto-allocation, because the server's
 also picks stock that is not OK.
 
-It has no stock merge (it deletes the merged items and their history), no
-return orders yet, and nothing for part categories or pricing.
+It has no stock merge (it deletes the merged items and their history), and nothing for part categories or pricing.
 
 ## Site policy
 
@@ -312,6 +325,10 @@ records where the verb has resolved them:
 | `so.allocate` | `so`, `line`, `shipment`, `items` |
 | `so.shipment-ship` | `so`, `shipment`, `allocations` |
 | `part.param-set` | `part` |
+| `ro.create` | `customer` |
+| `ro.add-line` | `ro`, `item` |
+| `ro.add-extra`, `ro.set`, `ro.issue`, `ro.hold`, `ro.complete` | `ro` |
+| `ro.receive` | `ro`, `line`, `item` |
 
 `main()` also takes `config`, a `Config` or a function returning one,
 and `modules`, the noun table, to which a site can add nouns of its own

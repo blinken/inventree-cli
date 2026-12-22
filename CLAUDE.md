@@ -81,6 +81,7 @@ comments, help text, commit messages and this file.
 | `inventree_cli/cmd_po.py` | `po`: purchase orders, goods receipt, PDF |
 | `inventree_cli/cmd_build.py` | `build`: build orders, allocation, outputs |
 | `inventree_cli/cmd_so.py` | `so`: sales orders, allocation, shipments |
+| `inventree_cli/cmd_ro.py` | `ro`: return orders |
 | `inventree_cli/cmd_location.py` | `location`: list, create |
 | `inventree_cli/cmd_project.py` | `project`: project codes |
 | `tests/test_client_write.py` | the write path, the log, `connect()`, and that no module deletes |
