@@ -34,6 +34,12 @@ def run(c, a):
     VERBS[a.verb](c, a)
 
 
+def _under(c, parent: int | None) -> list[dict]:
+    # filtered here: a parent of None would be left out of the query
+    return [r for r in c.list("stock/location/", limit=1000)
+            if r.get("parent") == parent]
+
+
 def list_(c, a):
     rows = c.list("stock/location/", limit=max(a.limit, 500), ordering="pathstring")
     if a.search:
@@ -53,7 +59,7 @@ def show(c, a):
 
 def create(c, a):
     like = resolve.location(c, a.like)
-    siblings = c.list("stock/location/", limit=500, parent=like.get("parent"))
+    siblings = _under(c, like.get("parent"))
     payload = validate.check_location_create(a.name, a.description, like, siblings)
     parent = (like.get("pathstring") or "").rsplit("/", 1)[0] if like.get("parent") else "(top level)"
     c.write("POST", "stock/location/", payload,
@@ -64,7 +70,7 @@ def set_(c, a):
     loc = resolve.location(c, a.ref)
     parent = resolve.location(c, a.parent) if a.parent else None
     under = parent["pk"] if parent else loc.get("parent")
-    siblings = c.list("stock/location/", limit=500, parent=under)
+    siblings = _under(c, under)
     validate.check_location_set(loc, a.name, parent, siblings)
     kind = None
     if a.type:

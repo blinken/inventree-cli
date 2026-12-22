@@ -139,18 +139,41 @@ def check_project_create(code: str, description: str, existing: list[dict]) -> d
 
 
 def check_location_set(location: dict, name: str | None, parent: dict | None,
-                       siblings: list[dict]):
-    """A rename or a move in the location tree. `siblings` are the
-    locations under the parent it will be in."""
+                       siblings: list[dict], what: str = "location"):
+    """A rename or a move in a location or category tree. `siblings` are
+    the records under the parent it will be in."""
     if parent is not None:
         path = location.get("pathstring") or ""
         if (parent.get("pk") == location.get("pk")
                 or (parent.get("pathstring") or "").startswith(path + "/")):
-            raise CliError(f"location {path} cannot be moved into itself")
+            raise CliError(f"{what} {path} cannot be moved into itself")
     if name is not None and "/" in name:
-        raise CliError("location name must not contain '/'; it separates the path")
+        raise CliError(f"{what} name must not contain '/'; it separates the path")
     final = (name or location.get("name") or "").strip().lower()
     for s in siblings:
         if s.get("pk") != location.get("pk") and (s.get("name") or "").lower() == final:
-            raise CliError(f"location {s.get('pathstring') or s.get('name')} already "
+            raise CliError(f"{what} {s.get('pathstring') or s.get('name')} already "
                            f"exists (pk {s.get('pk')})")
+
+
+def check_category_create(name: str, description: str | None, parent: int | None,
+                          like: dict, siblings: list[dict]) -> dict:
+    """Payload for a new part category under `parent`. `like` is the
+    category whose settings are copied, or empty."""
+    n = " ".join((name or "").split())
+    if not n:
+        raise CliError("category name is empty")
+    if len(n) > 100:
+        raise CliError("category name is longer than 100 characters")
+    if "/" in n:
+        raise CliError("category name must not contain '/'; it separates the path")
+    for s in siblings:
+        if (s.get("name") or "").lower() == n.lower():
+            raise CliError(f"category {s.get('pathstring') or n} already exists "
+                           f"(pk {s.get('pk')})")
+    d = like.get("description") if description is None else description
+    payload = {"name": n, "description": " ".join((d or "").split()), "parent": parent}
+    for key in ("structural", "default_location", "default_keywords"):
+        if like.get(key):
+            payload[key] = like[key]
+    return payload

@@ -229,3 +229,205 @@ def check_part_description(part: dict, text: str) -> str | None:
     if text == (part.get("description") or "").strip():
         return None
     return text
+
+
+def _part_text(name: str, description: str) -> tuple[str, str]:
+    n = " ".join((name or "").split())
+    d = " ".join((description or "").split())
+    if not n:
+        raise CliError("part name is empty")
+    if len(n) > 100:
+        raise CliError("part name is longer than 100 characters")
+    if not d:
+        raise CliError("part description is empty")
+    if len(d) > 250:
+        raise CliError(f"description is {len(d)} characters; InvenTree allows 250")
+    return n, d
+
+
+def _name_unused(name: str, same_name: list[dict]):
+    if same_name:
+        raise CliError(f"part {name!r} already exists (pk {same_name[0].get('pk')})")
+
+
+def check_part_in_category(name: str, description: str, category: dict,
+                           same_name: list[dict]) -> dict:
+    """A new part with the server's default flags."""
+    n, d = _part_text(name, description)
+    _name_unused(n, same_name)
+    if category.get("structural"):
+        raise CliError(f"category {category.get('pathstring')} is structural; parts "
+                       "cannot be placed in it")
+    return {"name": n, "description": d, "category": category.get("pk")}
+
+
+def check_part_variant(name: str, description: str, template: dict,
+                       same_name: list[dict]) -> dict:
+    """A variant of a template part, with the template's category and flags."""
+    n, d = _part_text(name, description)
+    _name_unused(n, same_name)
+    if not template.get("is_template"):
+        raise CliError(f"part {template.get('name')} is not a template")
+    if not template.get("active"):
+        raise CliError(f"part {template.get('name')} is inactive")
+    return {"name": n, "description": d, "variant_of": template.get("pk"),
+            **{k: template.get(k) for k in PART_COPIED}}
+
+
+def check_part_revision(name: str, description: str, revision: str | None,
+                        original: dict, same_name: list[dict]) -> dict:
+    """A new revision of a part. It may share the original's name, told
+    apart by the revision code."""
+    n, d = _part_text(name, description)
+    code = (revision or "").strip()
+    if not code:
+        raise CliError("--revision-of needs --revision")
+    if original.get("is_template"):
+        raise CliError(f"part {original.get('name')} is a template; it has no "
+                       "revisions")
+    if original.get("revision_of"):
+        raise CliError(f"part {original.get('name')} is itself a revision; give the "
+                       "original part")
+    family = original.get("pk")
+    for other in same_name:
+        if other.get("pk") != family and other.get("revision_of") != family:
+            raise CliError(f"part {n!r} already exists (pk {other.get('pk')})")
+        if (other.get("revision") or "").lower() == code.lower():
+            raise CliError(f"revision {code} of {n!r} already exists "
+                           f"(pk {other.get('pk')})")
+    payload = {"name": n, "description": d, "revision": code, "revision_of": family,
+               **{k: original.get(k) for k in PART_COPIED}}
+    if original.get("variant_of"):
+        payload["variant_of"] = original["variant_of"]
+    return payload
+
+
+def check_part_set(part: dict, payload: dict, *, same_name=(), stock=(),
+                   supplier_parts=(), bom=(), used_in=(), serialised=()):
+    """Refuse a change of fields or flags that would leave other records
+    wrong. Each list holds what was read for that question."""
+    name = part.get("name")
+    if same_name:
+        raise CliError(f"part {payload['name']!r} already exists "
+                       f"(pk {same_name[0].get('pk')})")
+    if "units" in payload and (stock or supplier_parts or used_in or bom):
+        # existing quantities are not converted
+        raise CliError(f"part {name} has stock, supplier parts or BOM lines; "
+                       "changing its units would change what they mean")
+    if payload.get("minimum_stock", 0) < 0:
+        raise CliError("minimum stock must not be negative")
+    if payload.get("trackable") is True:
+        # The server sets the flag on every assembly using the part
+        # (1.4.1 source, 2026-12-22).
+        others = sorted({(line.get("part_detail") or {}).get("name") or str(line.get("part"))
+                         for line in used_in
+                         if not (line.get("part_detail") or {}).get("trackable")})
+        if others:
+            raise CliError(f"making {name} trackable would also make these trackable: "
+                           f"{', '.join(others)}. Set them first")
+    if payload.get("trackable") is False and serialised:
+        raise CliError(f"part {name} has serialised stock; it stays trackable")
+    if payload.get("assembly") is False and bom:
+        raise CliError(f"part {name} has a BOM; it stays an assembly")
+    if payload.get("component") is False and used_in:
+        raise CliError(f"part {name} is on a BOM; it stays a component")
+
+
+def check_bom_open(assembly: dict):
+    name = assembly.get("name")
+    if not assembly.get("active"):
+        raise CliError(f"part {name} is inactive")
+    if not assembly.get("assembly"):
+        raise CliError(f"part {name} is not an assembly")
+    if assembly.get("locked"):
+        raise CliError(f"part {name} is locked; its BOM cannot be changed")
+
+
+def check_bom_line(assembly: dict, line: dict):
+    check_bom_open(assembly)
+    if line.get("part") != assembly.get("pk"):
+        raise CliError(f"BOM line {line.get('pk')} is inherited from part "
+                       f"{line.get('part')}; change it there")
+
+
+def check_substitute_add(assembly: dict, line: dict, substitute: dict,
+                         existing: list[dict]) -> dict:
+    check_bom_line(assembly, line)
+    name = substitute.get("name")
+    if not substitute.get("active"):
+        raise CliError(f"part {name} is inactive")
+    if not substitute.get("component"):
+        raise CliError(f"part {name} is not flagged as a component")
+    if substitute.get("pk") in (line.get("sub_part"), assembly.get("pk")):
+        raise CliError(f"part {name} cannot substitute on this line")
+    if any(s.get("part") == substitute.get("pk") for s in existing):
+        raise CliError(f"part {name} is already a substitute on line {line.get('pk')}")
+    return {"bom_item": line.get("pk"), "part": substitute.get("pk")}
+
+
+def check_related_add(part: dict, other: dict, existing: list[dict]) -> dict:
+    """`existing` are the relationships of `part`, either way round."""
+    if part.get("pk") == other.get("pk"):
+        raise CliError("a part is not related to itself")
+    pair = {part.get("pk"), other.get("pk")}
+    if any({r.get("part_1"), r.get("part_2")} == pair for r in existing):
+        raise CliError(f"parts {part.get('name')} and {other.get('name')} are "
+                       "already related")
+    return {"part_1": part.get("pk"), "part_2": other.get("pk")}
+
+
+def check_bom_copy(target: dict, source: dict, target_bom: list[dict],
+                   source_bom: list[dict]) -> dict:
+    """Add one assembly's BOM to another's. Nothing on the target is
+    removed, though the server would by default."""
+    check_bom_open(target)
+    if target.get("pk") == source.get("pk"):
+        raise CliError("a BOM is not copied onto itself")
+    if not source_bom:
+        raise CliError(f"part {source.get('name')} has no BOM to copy")
+    have = {line.get("sub_part") for line in target_bom}
+    clash = sorted(str(line.get("sub_part")) for line in source_bom
+                   if line.get("sub_part") in have)
+    if clash:
+        raise CliError(f"already on the BOM of {target.get('name')}: part(s) "
+                       f"{', '.join(clash)}")
+    if any(line.get("sub_part") == target.get("pk") for line in source_bom):
+        raise CliError(f"the BOM of {source.get('name')} includes {target.get('name')}")
+    return {"part": source.get("pk"), "remove_existing": False,
+            "include_inherited": False, "skip_invalid": False,
+            "copy_substitutes": True}
+
+
+def check_price_break(part: dict, kind: str, quantity: float, price: float,
+                      existing: list[dict]):
+    if kind == "sale" and not part.get("salable"):
+        raise CliError(f"part {part.get('name')} is not salable")
+    if quantity <= 0:
+        raise CliError("quantity must be positive")
+    if price < 0:
+        raise CliError("price must not be negative")
+    if any(float(b.get("quantity") or 0) == quantity for b in existing):
+        raise CliError(f"part {part.get('name')} already has a {kind} price break at "
+                       f"{quantity:g}")
+
+
+def check_param_template_add(name: str, units: str, description: str,
+                             choices: str | None, checkbox: bool,
+                             existing: list[dict]) -> dict:
+    n = " ".join((name or "").split())
+    if not n:
+        raise CliError("parameter template name is empty")
+    for t in existing:
+        if (t.get("name") or "").lower() == n.lower():
+            raise CliError(f"parameter template {t.get('name')!r} already exists "
+                           f"(pk {t.get('pk')})")
+    if checkbox and (choices or units):
+        raise CliError("a checkbox parameter takes no choices or units")
+    payload = {"name": n, "model_type": "part.part"}
+    for key, value in (("units", units.strip()), ("description", description.strip()),
+                       ("choices", _choices(choices))):
+        if value:
+            payload[key] = value
+    if checkbox:
+        payload["checkbox"] = True
+    return payload

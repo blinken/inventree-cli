@@ -106,6 +106,19 @@ def location(c: Client, ref: str) -> dict:
                                  lambda r: r.get("pathstring"))
 
 
+def category(c: Client, ref: str) -> dict:
+    kind, v = _split(ref)
+    if kind == "pk":
+        return _detail(c, "part/category/", v, "category")
+    items = c.list("part/category/", limit=1000)
+    natural = [r for r in items if r.get("pathstring") == v or r.get("name") == v]
+    if kind == "name":
+        return _one(natural, "category", ref, lambda r: r.get("pathstring"))
+    return validate.resolve_bare(natural, _pk_or_none(c, "part/category/", v),
+                                 "category", ref, "name or path",
+                                 lambda r: r.get("pathstring"))
+
+
 def company(c: Client, ref: str) -> dict:
     kind, v = _split(ref)
     if kind == "pk":

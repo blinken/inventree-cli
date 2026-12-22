@@ -101,6 +101,9 @@ force a reading. The tool never guesses between two matches.
 | `part params <ref>` | the part's parameters |
 | `part templates <ref>` | its test templates |
 | `part bom <ref>` | bill of materials of an assembly |
+| `part used-in <ref>` | assemblies that use a part |
+| `part requirements <ref>`, `part pricing <ref>` | what orders need of it; its price range |
+| `category list [--search]`, `category show <ref>` | part categories |
 | `stock show <ref>` | one item with its attachments |
 | `stock list [--part] [--batch] [--location] [--serial-prefix] [--serial-from] [--serial-to] [--status] [--search] [--supplier] [--customer] [--allocated] [--expired] [--expiry-before] [--all]` | items in stock; `--all` includes consumed and sold |
 | `stock history <ref>` | an item's tracking history |
@@ -124,7 +127,21 @@ Each is a dry run unless `--apply` is given.
 | Command | Checked before sending |
 |---|---|
 | `part create --name N --description "…" --like <part> [--testable]` | name unused; the pattern part is active, not a template or virtual, and has a category. The new part copies its category, flags and units |
+| `part create … --category C` | name unused; category not structural. Flags are the server's defaults |
+| `part create … --variant-of T` | T is an active template; its category and flags are copied |
+| `part create … --revision-of P --revision R` | P is not itself a revision or a template; the revision code is unused |
+| `part set <ref> [--name] [--revision] [--keywords] [--units] [--link] [--minimum-stock] [--category] [--default-location] [--active\|--inactive] [--locked\|--unlocked] [--[no-]trackable] [--[no-]assembly] [--[no-]component] [--[no-]purchaseable] [--[no-]salable]` | sends only what differs. Refused: units on a part in use; `--trackable` where it would spread to other assemblies; dropping a flag that serialised stock or a BOM depends on |
+| `category create --name N (--like C \| --parent C)` | name unused under the same parent |
+| `category set <ref> [--name] [--description] [--parent] [--default-location] [--keywords]` | no name clash; not into its own subtree |
 | `part bom-add <assembly> --part P --quantity N [--note]` | assembly active and not locked; component active, flagged component, not already on the BOM, not the assembly itself |
+| `part bom-set <assembly> --line L [--quantity] [--note] [--reference] [--optional\|--not-optional]` | assembly not locked; the line is its own, not inherited |
+| `part substitute-add <assembly> --line L --substitute P` | as above; substitute active, a component, not already listed |
+| `part bom-copy <assembly> --from <assembly>` | target not locked; no component in common. Nothing on the target is removed |
+| `part bom-validate <assembly>` | not locked, has a BOM; records it as checked by the token's user |
+| `part related-add <ref> --other P` | not already related |
+| `part price-break-add <ref> --kind sale\|internal --quantity N --price X` | no break at that quantity; a sale price needs a salable part |
+| `part param-template-add --name N [--units] [--choices a,b] [--checkbox]` | name unused |
+| `part stocktake <ref>` | part active; one entry a day |
 | `part set-description <ref> --description "…"` | not empty, 250 characters at most |
 | `part set-ipn <ref> --ipn X` | the part has no IPN yet; no other part uses it |
 | `part param-set <ref> --name N --value V` | the parameter template exists; creates or replaces |
@@ -263,7 +280,7 @@ short, and no removing a shipment. Those are decisions, and they stay in
 the web UI. There is no sales-order auto-allocation, because the server's
 also picks stock that is not OK.
 
-It has no stock merge (it deletes the merged items and their history), and nothing for part categories or pricing.
+It has no stock merge (it deletes the merged items and their history).
 
 ## Site policy
 
@@ -324,7 +341,13 @@ records where the verb has resolved them:
 | `so.set-line`, `so.set-extra` | `so`, `line` |
 | `so.allocate` | `so`, `line`, `shipment`, `items` |
 | `so.shipment-ship` | `so`, `shipment`, `allocations` |
-| `part.param-set` | `part` |
+| `part.create` | `like` or `category` |
+| `part.param-set`, `part.set`, `part.bom-validate`, `part.price-break-add`, `part.stocktake` | `part` |
+| `part.bom-set` | `part`, `line` |
+| `part.substitute-add` | `part`, `line`, `substitute` |
+| `part.related-add` | `part`, `other` |
+| `part.bom-copy` | `part`, `source` |
+| `category.set` | `category` |
 | `ro.create` | `customer` |
 | `ro.add-line` | `ro`, `item` |
 | `ro.add-extra`, `ro.set`, `ro.issue`, `ro.hold`, `ro.complete` | `ro` |

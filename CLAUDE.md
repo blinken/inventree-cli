@@ -73,7 +73,8 @@ comments, help text, commit messages and this file.
 | `inventree_cli/validate/` | status codes and the checks, as pure functions with no network; one module per noun, all names importable from the package |
 | `inventree_cli/output.py` | table, key/value and JSON output |
 | `inventree_cli/testing.py` | `FakeClient`, `run`, `refused`; public, for testing a policy offline |
-| `inventree_cli/cmd_part.py` | `part`: show, list, create, BOM, parameters, test templates |
+| `inventree_cli/cmd_part.py` | `part`: show, list, create, fields and flags, BOM, parameters, pricing, test templates |
+| `inventree_cli/cmd_category.py` | `category`: part categories |
 | `inventree_cli/common.py` | steps several nouns share: attachments, rendered output |
 | `inventree_cli/cmd_stock/` | `stock`: `read`, `quantity`, `fields`, `structure`, `labels`; `shared` holds columns and the item's description |
 | `inventree_cli/cmd_test.py` | `test`: add a test result |
