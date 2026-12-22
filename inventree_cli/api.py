@@ -1,0 +1,202 @@
+"""Client wrapper: pagination, and the single write choke point."""
+
+import datetime as dt
+import getpass
+import json
+import os
+import sys
+from pathlib import Path
+
+import requests
+from inventree.api import InvenTreeAPI
+
+from . import ApiError
+from .config import Config
+from .policy import Policy
+
+
+def _detail(e: Exception) -> dict:
+    """The client raises HTTPError with a detail dict as its argument."""
+    return e.args[0] if e.args and isinstance(e.args[0], dict) else {}
+
+
+def _status(e: Exception):
+    return _detail(e).get("status_code")
+
+
+def _body(e: Exception) -> str:
+    d = _detail(e)
+    if not d:
+        return str(e)
+    return f"HTTP {d.get('status_code')}: {str(d.get('body', ''))[:600]}"
+
+
+class Client:
+    def __init__(self, config: Config, policy: Policy | None = None,
+                 apply: bool = False, argv: list[str] | None = None, args=None):
+        self.config = config
+        self.policy = policy or Policy()
+        self.apply = apply
+        self.argv = argv or sys.argv[1:]
+        self.args = args  # parsed command line; names the write for the policy
+        try:
+            self.api = InvenTreeAPI(config.server, token=config.token)
+        except Exception as e:  # connection or auth failure
+            raise ApiError(f"cannot connect to {config.server}: {e}")
+
+    # -- reads -----------------------------------------------------------
+
+    def get(self, url: str, **params):
+        try:
+            return self.api.get(url, params=params)
+        except requests.exceptions.HTTPError as e:
+            raise ApiError(f"GET {url}: {_body(e)}")
+
+    def get_or_none(self, url: str):
+        """GET a detail URL; None on 404 rather than an exception."""
+        try:
+            return self.api.get(url)
+        except requests.exceptions.HTTPError as e:
+            if _status(e) == 404:
+                return None
+            raise ApiError(f"GET {url}: {_body(e)}")
+
+    def list(self, url: str, limit: int = 200, **params) -> list[dict]:
+        """Paginated list. Warns on stderr when truncated at `limit`."""
+        out: list[dict] = []
+        page = min(limit, 100)
+        offset = 0
+        total = None
+        while len(out) < limit:
+            resp = self.get(url, limit=page, offset=offset, **params)
+            if isinstance(resp, list):  # unpaginated endpoint
+                out.extend(resp)
+                break
+            total = resp.get("count", 0)
+            results = resp.get("results") or []
+            out.extend(results)
+            offset += len(results)
+            if not results or offset >= total:
+                break
+        if total is not None and total > len(out):
+            print(f"warning: {total} results, showing {len(out)} "
+                  f"(raise --limit)", file=sys.stderr)
+        return out[:limit]
+
+    def download(self, url: str, destination: Path):
+        try:
+            ok = self.api.downloadFile(url, str(destination), overwrite=True)
+        except Exception as e:
+            raise ApiError(f"download {url}: {e}")
+        if not ok:
+            raise ApiError(f"download {url}: failed")
+
+    def options(self, url: str) -> dict:
+        try:
+            resp = self.api.request(url, method="OPTIONS")
+        except Exception as e:
+            raise ApiError(f"OPTIONS {url}: {_body(e)}")
+        try:
+            return resp.json()
+        except Exception:
+            raise ApiError(f"OPTIONS {url}: non-JSON response")
+
+    # -- writes ----------------------------------------------------------
+
+    def write(self, method: str, url: str, payload: dict, *,
+              target: str, files: dict | None = None,
+              record_url: str | None = None, context: dict | None = None):
+        """The only path to the server for POST or PATCH.
+
+        The site policy sees the write first and may refuse it; `context`
+        is what the verb passes it. Then the resolved target and the exact
+        payload are printed. Without --apply this is the end of the
+        command. With --apply the request is sent and the result appended
+        to the write log.
+
+        `record_url` names the record the write modifies. It is fetched
+        from the server immediately before the request and again after
+        it, and both copies go into the log entry as `before` and
+        `after`, so a wrong change can be reversed by hand from the log.
+        A create has no record_url; the log's `response` holds the
+        created record.
+        """
+        method = method.upper()
+        if method not in ("POST", "PATCH"):
+            raise ApiError(f"method {method} is not permitted by this tool")
+        self.policy.check(self.event, client=self, args=self.args, method=method,
+                          url=url, payload=payload, **(context or {}))
+
+        print(f"target:  {target}")
+        print(f"request: {method} {url}")
+        print("payload: " + json.dumps(payload, indent=2, ensure_ascii=False))
+        if files:
+            for k, (name, _) in files.items():
+                print(f"file:    {k} = {name}")
+        if not self.apply:
+            print("dry run; re-run with --apply to send")
+            return None
+
+        # The before-state is read from the server now, not taken from
+        # the object the verb resolved earlier, so the log holds what the
+        # database held at the moment of the write.
+        before = self.get(record_url) if record_url else None
+
+        # api.request() is used directly: the client's post()/patch()
+        # swallow the error body and return None, which would hide the
+        # server's validation message.
+        try:
+            resp = self.api.request(url, json=payload, files=files or {},
+                                    method=method, params={"format": "json"})
+            resp = resp.json()
+        except requests.exceptions.HTTPError as e:
+            body = _body(e)
+            self._log(method, url, payload, files, before=before, error=body)
+            raise ApiError(f"{method} {url}: {body}")
+        except Exception as e:
+            self._log(method, url, payload, files, before=before, error=str(e))
+            raise ApiError(f"{method} {url}: {e}")
+
+        pks = ([r.get("pk") for r in resp] if isinstance(resp, list)
+               else [resp.get("pk")])
+        after = None
+        if record_url:
+            try:
+                after = self.api.get(record_url)
+            except Exception as e:  # the write succeeded; log what we have
+                after = {"refetch_failed": str(e)}
+        self._log(method, url, payload, files, before=before, after=after,
+                  response=resp, result_pks=pks)
+        print(f"applied: pk {', '.join(str(p) for p in pks)}")
+        return resp
+
+    @property
+    def event(self) -> str:
+        """The command being run, as "<noun>.<verb>"."""
+        return f"{self.args.noun}.{self.args.verb}"
+
+    def _log(self, method, url, payload, files, **extra):
+        append_log(self.config.log, {
+            "time": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "user": getpass.getuser(),
+            "argv": self.argv,
+            "event": self.event,
+            "method": method,
+            "url": url,
+            "payload": payload,
+            "files": [name for name, _ in (files or {}).values()],
+            **extra,
+        })
+
+
+def append_log(path: Path, entry: dict):
+    """One JSON line per applied (or failed) write. `before` and `after`
+    hold the full record either side of the change, so a wrong write can
+    be reversed from the log by hand."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass

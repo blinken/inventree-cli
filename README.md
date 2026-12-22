@@ -1,0 +1,298 @@
+# inventree-cli
+
+A command-line tool for [InvenTree](https://inventree.org), for work
+that is scripted or handed to an AI agent: purchase orders, goods
+receipt, builds, test results, sales orders and shipments.
+
+It is built around one caution. InvenTree's API will do whatever a
+script asks, and much of it cannot be undone. So every write here is a
+dry run until you add `--apply`, every write is checked against the
+server's current state first, there is no delete, and each applied write
+is logged with the record as it stood before and after.
+
+    $ inventree-cli po receive 7 --line 12 --quantity 2 --location Stores/Shelf --lot "LOT-0001"
+    target:  PO PO-0007 (Contoso, Placed): line 12 BOX-80, 2 of 5 (2 pieces of BOX-80), batch 'LOT-0001', status ok, to Stores/Shelf
+    request: POST order/po/7/receive/
+    payload: {
+      "location": 3,
+      "items": [
+        {
+          "line_item": 12,
+          "quantity": 2.0,
+          "location": 3,
+          "batch_code": "LOT-0001",
+          "status": 10
+        }
+      ]
+    }
+    dry run; re-run with --apply to send
+
+It wraps the official [inventree](https://github.com/inventree/inventree-python)
+Python library. It covers the order-to-shipment path one small
+manufacturer uses, and it is not a complete client: see
+[What it does not do](#what-it-does-not-do).
+
+## Install and configure
+
+    pip install inventree-cli
+
+    export INVENTREE_API_HOST=https://inventree.example.com
+    export INVENTREE_API_TOKEN=inv-...
+
+Those are the names the `inventree` library reads, so one environment
+serves both. Optional:
+
+| Variable | Use |
+|---|---|
+| `INVENTREE_CLI_LOG` | the write log. Default `$XDG_STATE_HOME/inventree-cli/writes.jsonl` |
+| `INVENTREE_CLI_CURRENCY` | currency for a price given without `--currency`. Default: the server's |
+| `INVENTREE_CLI_COUNTRY` | country for `company address-add` without `--country` |
+| `INVENTREE_CLI_RESPONSIBLE` | owner group for a new purchase or sales order. Default: the token's user |
+
+Requires Python 3.11 or later; it is developed on 3.13. Tested against
+InvenTree 1.4.1 (API 511) with `inventree` 0.25.1. Status codes are InvenTree's defaults; an
+instance with custom stock states names them through `Config.stock_status`
+(see [Site policy](#site-policy)).
+
+## Use
+
+    inventree-cli <noun> <verb> [args] [--json] [--wide] [--limit N] [--apply]
+
+`--json` prints the raw API objects in place of a table. `--limit` caps a
+list (default 200) and warns when it truncates. Exit codes: 0 ok, 1
+refused or not found, 2 API error.
+
+### How a write goes
+
+1. The verb resolves every reference and reads what it needs.
+2. It checks the request against that state and refuses with a message
+   that says what is wrong.
+3. The site policy, if there is one, may refuse it.
+4. It prints the target in words, the HTTP request and the exact payload.
+5. Without `--apply` it stops there. With `--apply` it sends the request
+   and appends one JSON line to the write log: the command line, the
+   payload, and for a change to an existing record the record read from
+   the server immediately before and after.
+
+All of this happens in one function, `Client.write()`, which accepts
+POST and PATCH and nothing else. A write that changes nothing is
+reported as "no change" and not sent. A field is replaced, never
+cleared. To reverse a wrong write, read `before` in the log and put it
+back by hand.
+
+### References
+
+A bare value is matched on the record's natural key first: a part's
+exact IPN or name, a stock item's serial, a supplier part's SKU, an
+order's reference (`42` reads as `PO-42` for `po`), a company's
+name, a location's name or path, a test template's key or name. Only a
+value that names nothing is tried as a database pk. A value that names
+one record and is the pk of another is refused as ambiguous, because
+supplier order codes and part numbers are often all digits. The
+prefixes `pk:`, `serial:`, `ipn:`, `name:`, `sku:`, `ref:` and `key:`
+force a reading. The tool never guesses between two matches.
+
+## Read verbs
+
+| Command | Shows |
+|---|---|
+| `part show <ref>` | one part |
+| `part list [--search] [--category] [--active\|--inactive] [--since D]` | parts |
+| `part params <ref>` | the part's parameters |
+| `part templates <ref>` | its test templates |
+| `part bom <ref>` | bill of materials of an assembly |
+| `stock show <ref>` | one item with its attachments |
+| `stock list [--part] [--batch] [--location] [--serial-prefix] [--status] [--all]` | items in stock; `--all` includes consumed and sold |
+| `stock tests <ref>` | test results on an item |
+| `stock label <ref>…` | with no `--template`, the stock label templates |
+| `company show <ref>` | one company with its addresses and attachments |
+| `company list [--supplier] [--customer]`, `company parts <ref>` | companies; a supplier's parts |
+| `po list [--open] [--no-target-date] [--late] [--supplier] [--since]`, `po show <ref>` | purchase orders; one order with lines and attachments |
+| `build list [--since] [--part] [--open]`, `build show <ref>` | build orders; one build with its outputs |
+| `build lines <ref>`, `build allocations <ref>` | BOM lines with required, allocated and consumed; allocated stock by line |
+| `so list [--open] [--customer]`, `so show <ref>` | sales orders; one order with lines and each shipment's state |
+| `location list [--search]`, `project list [--search]` | stock locations; project codes |
+
+## Write verbs
+
+Each is a dry run unless `--apply` is given.
+
+### Parts, locations, companies
+
+| Command | Checked before sending |
+|---|---|
+| `part create --name N --description "…" --like <part> [--testable]` | name unused; the pattern part is active, not a template or virtual, and has a category. The new part copies its category, flags and units |
+| `part bom-add <assembly> --part P --quantity N [--note]` | assembly active and not locked; component active, flagged component, not already on the BOM, not the assembly itself |
+| `part set-description <ref> --description "…"` | not empty, 250 characters at most |
+| `part set-ipn <ref> --ipn X` | the part has no IPN yet; no other part uses it |
+| `part param-set <ref> --name N --value V` | the parameter template exists; creates or replaces |
+| `part set-testable <ref>` | part active, not a template or virtual |
+| `part template-add <part> --name "…" [flags] [--choices a,b]` | part is testable; no template of that name or key |
+| `part template-set <part> <template> [flags]` | sends only the fields that differ; never renames, since results cite the key |
+| `location create --name N --like <location>` | name unused under the same parent. Copies the parent, type and flags |
+| `company create --name N [--website] [--email] [--currency]` | name unused. Creates a supplier record |
+| `company part-add <supplier> --part P [--sku S] [--pack Q] [--maker]` | supplier active; part purchaseable; the supplier does not already supply the part or use the SKU. `--maker` records the manufacturer part first |
+| `company address-add <ref> --title T --line1 L --postcode P --city C [--primary]` | no address of that title or at that line and postcode; never demotes an existing primary address |
+| `company attach <ref> <file>` | file exists, not empty, under 50 MB; skipped if that filename is already attached |
+| `project create --code C --description "…"` | code unused, 50 characters at most |
+
+### Stock and test results
+
+| Command | Checked before sending |
+|---|---|
+| `stock create --part P --location L (--serials S,S \| --quantity N) [--batch B \| --lot L] [--status S]` | part active, trackable if serialised; location not structural; serials an explicit list with no ranges or duplicates, none already in use |
+| `stock status <ref> --status S [--notes]` | status known. Uses the change-status action, so the note lands in the tracking history |
+| `stock set-notes <ref> --notes "…"` | not empty |
+| `stock set-batch <ref> --batch B` | the item has no batch code yet |
+| `stock set-supplier-part <ref> --supplier-part SP` | the item has none; it was not received on a purchase order |
+| `stock split <ref> --quantity N [--location L]` | item in stock, not serialised; less than the whole quantity |
+| `stock move <ref> --location L` | item in stock; location not structural |
+| `stock attach <ref> <file>` | as `company attach` |
+| `stock label <ref>… --template T [--printer Q] [-o FILE]` | template enabled and matched exactly; printer an existing CUPS queue. The server renders the PDF; `--apply` saves it and prints it if a printer is named |
+| `test add <ref> <template> --pass\|--fail [--value] [--attach F] [--date D] [--again]` | template belongs to the item's part; value and attachment present where the template requires them; refused if a result exists unless `--again` |
+
+`--batch` is for your own code and `--lot` for the maker's marking. Both
+go in InvenTree's one batch field. They are separate flags so that a site
+policy can hold each to its own format.
+
+### Purchase orders
+
+| Command | Checked before sending |
+|---|---|
+| `po create --supplier C [--target D] [--reference] [--responsible G]` | company is a supplier and active; target date not in the past; reference unused |
+| `po add-line <ref> --supplier-part SP --quantity N --price X` | order open; the supplier part is the order supplier's and active |
+| `po add-extra <ref> --reference "…" --quantity N --price X` | order open |
+| `po set <ref> [--description] [--supplier-reference] [--currency] [--responsible] [--address PK]` | order open, or Complete where only the description changes; the address is the supplier's |
+| `po set-line <ref> --line L [--price] [--notes]` | order open; the line is on it |
+| `po issue <ref>` | order Pending or On Hold, with at least one line |
+| `po receive <ref> --line L --quantity N --location L [--batch \| --lot] [--serials] [--status]` | order Placed; never more than the line still awaits; a trackable part needs one serial per unit. Uses the server's receive action, so the line's received quantity rises as it does in the web UI |
+| `po attach <ref> <file>` | as `company attach` |
+| `po pdf <ref> [--template T] [-o FILE]` | template enabled. `--apply` saves the PDF and makes sure a copy is attached to the order |
+| `po complete <ref>` | order Placed, every line fully received |
+
+### Build orders
+
+| Command | Checked before sending |
+|---|---|
+| `build create --part P --quantity N [--notes] [--target D]` | part is an active assembly; quantity whole for a trackable part |
+| `build set-notes <ref> --notes "…"` | not empty |
+| `build issue <ref>` | build Pending or On Hold |
+| `build add-outputs <ref> --serials S,S` | build in Production; serials not in use; no more outputs than the build has room for |
+| `build allocate <ref> --line L --stock S [--quantity N] [--output O]` | item is the line's part, in stock and OK; never more than the item has free or the line needs; a trackable line needs `--output` |
+| `build auto-allocate <ref>`, `build unallocate <ref> --line L` | build open |
+| `build complete-outputs <ref> --outputs S,S --location L` | every enabled, required test template has a passing latest result on each output |
+| `build finish <ref>` | no output still in production; every tracked line allocated or consumed in full |
+
+### Sales orders and shipments
+
+| Command | Checked before sending |
+|---|---|
+| `so create --customer C [--target D]`, `so add-line`, `so issue`, `so set` | company is a customer; order open; a field is replaced, never cleared |
+| `so allocate <ref> --line L --serials S,S [--shipment N]` | shipment not yet checked or sent; each item is the line's part, in stock, OK and unallocated |
+| `so shipment-notes <ref> --shipment N --notes "…"` | order not closed |
+| `so shipment-set <ref> --shipment N [--tracking T] [--delivery-date D]` | tracking added but never changed after despatch; delivery date after the shipment date |
+| `so shipment-check <ref> --shipment N [--uncheck]` | stock allocated; does not overwrite another user's check |
+| `so shipment-ship <ref> --shipment N --date D [--tracking T \| --no-tracking]` | shipment checked; every item in stock, finished and OK; a tracking number on record or `--no-tracking`. The stock goes to the customer and the tool cannot undo it |
+| `so complete <ref>` | every shipment sent, every line shipped in full |
+
+A shipment moves one way: pending, checked, shipped, delivered.
+`--uncheck` is the one step back, and only before despatch.
+
+`so allocate` and `so shipment-ship` take `--accept-status attention|damaged
+--concession REF` to release stock that is not OK. The reference is
+required and goes in the write log. What makes it valid is for a site
+policy to say.
+
+## What it does not do
+
+There is no delete, cancel or un-send, no completing an order or build
+short, and no creating or removing a shipment. Those are decisions, and
+they stay in the web UI.
+
+It has no stock add, remove or count yet, no return orders, and nothing
+for part categories or pricing.
+
+## Site policy
+
+Most sites have rules InvenTree does not know: a serial number format,
+suppliers that must be approved before an order is raised, a field that
+must be filled in. Subclass `Policy` and start the tool from your own
+entry point:
+
+```python
+import re, sys
+from inventree_cli import CliError
+from inventree_cli.__main__ import main
+from inventree_cli.policy import Policy
+
+class Site(Policy):
+    global_serials = True          # a serial is used once, across all parts
+
+    def is_serial(self, value):    # this shape is never a database pk
+        return bool(re.fullmatch(r"SN\d{6}", value))
+
+    def check(self, event, *, args, payload, **context):
+        if event == "po.create" and "APPROVED" not in context["supplier"]["description"]:
+            raise CliError(f"{context['supplier']['name']} is not an approved supplier")
+        for s in context.get("serials") or []:
+            if not self.is_serial(s):
+                raise CliError(f"serial {s!r} is not SN followed by six digits")
+
+sys.exit(main(policy=Site()))
+```
+
+`check` is called for every write, dry run or not, before anything is
+printed. `event` is `<noun>.<verb>`. It also receives `client`, `args`
+(the parsed command line), `method`, `url` and `payload`, and these
+records where the verb has resolved them:
+
+| Event | Context |
+|---|---|
+| `po.create` | `supplier` |
+| `po.issue` | `po` |
+| `po.receive` | `po`, `line`, `part`, `serials` |
+| `stock.create` | `part`, `location`, `serials` |
+| `stock.set-batch` | `item` |
+| `build.create` | `part` |
+| `build.issue` | `build` |
+| `build.add-outputs` | `build`, `serials` |
+| `so.create` | `customer` |
+| `so.allocate` | `so`, `line`, `shipment`, `items` |
+| `so.shipment-ship` | `so`, `shipment`, `allocations` |
+| `part.param-set` | `part` |
+
+`main()` also takes `config`, a `Config` or a function returning one,
+and `modules`, the noun table, to which a site can add nouns of its own
+or wrap one of these. A noun module has `register(sub, common)`, which
+returns its verbs so a wrapper can add to them, and `run(client, args)`.
+
+To test a policy without a server, `inventree_cli.testing` has a
+`FakeClient` with canned answers and the real write path:
+
+```python
+from inventree_cli.testing import FakeClient, refused
+
+def test_unapproved_supplier(monkeypatch):
+    monkeypatch.setattr("inventree_cli.resolve.company",
+                        lambda c, ref: {"pk": 1, "name": "Contoso", "is_supplier": True,
+                                        "active": True, "description": ""})
+    assert refused(FakeClient(Site()), "po", "create", "--supplier", "Contoso") == \
+        "Contoso is not an approved supplier"
+```
+
+## Development
+
+    inventree_cli/api.py       the client: pagination, the one write function, the log
+    inventree_cli/resolve.py   reference to record
+    inventree_cli/validate.py  the checks, as pure functions with no network
+    inventree_cli/cmd_*.py     one module per noun
+    inventree_cli/policy.py    the site policy base class
+    tests/                     offline; run pytest
+
+To add a verb, put its check in `validate.py` as a pure function with a
+test, resolve references through `resolve.py`, and send the write
+through `Client.write()` and nothing else.
+
+## Licence
+
+MIT.
