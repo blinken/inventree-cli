@@ -1,0 +1,172 @@
+"""Shared checks: statuses, dates, text, files and locations."""
+
+import datetime as dt
+
+from .. import CliError
+
+
+
+STOCK_STATUS = {
+    "ok": 10, "attention": 50, "damaged": 55, "destroyed": 60,
+    "rejected": 65, "lost": 70, "quarantined": 75, "returned": 85,
+}
+
+STOCK_STATUS_TEXT = {v: k for k, v in STOCK_STATUS.items()}
+
+
+def add_stock_status(extra: dict[str, int]):
+    """Stock states an instance has defined for itself (Config.stock_status)."""
+    for name, code in extra.items():
+        STOCK_STATUS[name.lower()] = code
+        STOCK_STATUS_TEXT[code] = name.lower()
+
+
+PO_STATUS = {10: "Pending", 20: "Placed", 25: "On Hold", 30: "Complete",
+             40: "Cancelled", 50: "Lost", 60: "Returned"}
+
+
+SO_STATUS = {10: "Pending", 15: "In Progress", 20: "Shipped", 25: "On Hold",
+             30: "Complete", 40: "Cancelled", 50: "Lost", 60: "Returned"}
+
+
+BUILD_STATUS = {10: "Pending", 20: "Production", 25: "On Hold",
+                30: "Cancelled", 40: "Complete"}
+
+PO_OPEN = {10, 20, 25}
+
+MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
+
+
+def parse_date(s: str, what: str = "date") -> dt.date:
+    try:
+        return dt.date.fromisoformat(s)
+    except ValueError:
+        raise CliError(f"{what} must be YYYY-MM-DD, got {s!r}")
+
+
+def not_future(d: dt.date, what: str, today: dt.date | None = None):
+    today = today or dt.date.today()
+    if d > today:
+        raise CliError(f"{what} {d.isoformat()} is in the future")
+
+
+def batch_text(batch: str | None, lot: str | None) -> str:
+    """The text for a stock item's batch field, or "" when neither is
+    given. --batch is the site's own code and --lot the maker's marking.
+    InvenTree has one field for both; they are separate flags so that a
+    site policy can hold each to its own rule."""
+    if batch and lot:
+        raise CliError("give --batch or --lot, not both")
+    code = " ".join((batch or lot or "").split())
+    if len(code) > 100:
+        raise CliError("batch code is longer than 100 characters")
+    return code
+
+
+def check_notes(current: str | None, new: str) -> str | None:
+    """Replacement text for a stock item's notes field. Returns None when
+    the text is unchanged (no-op)."""
+    text = (new or "").strip()
+    if not text:
+        raise CliError("notes are empty; a note is replaced, never cleared, by this tool")
+    if text == (current or "").strip():
+        return None
+    return text
+
+
+def check_location(loc: dict):
+    if loc.get("structural"):
+        raise CliError(f"location {loc.get('pathstring') or loc.get('name')} "
+                       "is structural; stock cannot be placed in it")
+
+
+def check_quantity(quantity: float, serials: list[str] | None):
+    if quantity <= 0:
+        raise CliError("quantity must be positive")
+    if serials and quantity != len(serials):
+        raise CliError(f"quantity {quantity:g} does not match "
+                       f"{len(serials)} serials")
+
+
+def stock_status_code(name: str) -> int:
+    key = name.strip().lower()
+    if key not in STOCK_STATUS:
+        raise CliError(f"unknown stock status {name!r}; one of "
+                       + ", ".join(STOCK_STATUS))
+    return STOCK_STATUS[key]
+
+
+def check_attachment(path_exists: bool, size: int, upload_name: str,
+                     existing_names: list[str]) -> bool:
+    """Returns True when the upload should proceed, False when an
+    attachment of that name already exists (idempotent skip)."""
+    if not path_exists:
+        raise CliError("attachment file does not exist")
+    if size > MAX_ATTACHMENT_BYTES:
+        raise CliError(f"attachment is {size / 1e6:.1f} MB; limit is 50 MB")
+    if size == 0:
+        raise CliError("attachment file is empty")
+    return upload_name not in existing_names
+
+
+def pick_label_template(templates: list[dict], ref: str, kind: str = "label") -> dict:
+    """An exact pk or name (case-insensitive) among the enabled templates;
+    never a partial match, so the label printed is the one asked for.
+    Report templates are picked the same way (`kind`)."""
+    ref = ref.strip()
+    enabled = [t for t in templates if t.get("enabled")]
+    hits = [t for t in enabled
+            if str(t.get("pk")) == ref or (t.get("name") or "").lower() == ref.lower()]
+    if len(hits) != 1:
+        names = ", ".join(repr(t.get("name")) for t in enabled) or "none"
+        raise CliError(f"{kind} template {ref!r} "
+                       f"{'is ambiguous' if hits else 'not found'}; enabled: {names}")
+    return hits[0]
+
+
+def check_printer(printer: str | None, queues: list[str]):
+    if printer and printer not in queues:
+        raise CliError(f"printer {printer!r} is not a CUPS queue; "
+                       f"available: {', '.join(queues) or 'none'}")
+
+
+def unique_pks(pks: list[int]) -> list[int]:
+    dup = sorted({p for p in pks if pks.count(p) > 1})
+    if dup:
+        raise CliError(f"stock pk {', '.join(str(p) for p in dup)} given more than once")
+    return pks
+
+
+def resolve_bare(natural: list[dict], pk_hit: dict | None, what: str, ref: str,
+                 key: str, label=lambda r: r.get("name")) -> dict:
+    """Choose the record a bare reference names. The natural key (name,
+    IPN, SKU, serial, order reference) is tried first; a database pk is
+    only a fallback for a value that names nothing. `natural` holds the
+    records whose natural key matches; `pk_hit` the record whose pk is
+    the value, or None (also None when the value is not all digits).
+    A value that matches a natural key on one record and the pk of a
+    different record is refused rather than guessed (supplier order codes
+    and part numbers are often all digits)."""
+    if len(natural) > 1:
+        opts = "; ".join(f"pk {r['pk']}: {label(r)}" for r in natural[:10])
+        raise CliError(f"{what} {ref!r} is ambiguous ({len(natural)} matches): "
+                       f"{opts}. Use pk:<n>")
+    if natural:
+        hit = natural[0]
+        if pk_hit is not None and pk_hit.get("pk") != hit.get("pk"):
+            raise CliError(f"{what} {ref!r} is ambiguous: {key} matches pk "
+                           f"{hit['pk']} ({label(hit)}), and pk {pk_hit['pk']} is "
+                           f"{label(pk_hit)}. Use pk:<n> or a {key} prefix")
+        return hit
+    if pk_hit is not None:
+        return pk_hit
+    tried = f"{key}" + (" or pk" if ref.strip().isdigit() else "")
+    raise CliError(f"{what} {ref!r} not found (tried as {tried})")
+
+
+def _so_text(so: dict) -> str:
+    return SO_STATUS.get(so.get("status"), so.get("status"))
+
+
+def _status_text(code) -> str:
+    return STOCK_STATUS_TEXT.get(code, code)

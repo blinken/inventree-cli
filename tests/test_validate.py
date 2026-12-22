@@ -266,14 +266,14 @@ def test_po_receive():
 
 
 def test_a_site_can_add_a_stock_status(monkeypatch):
-    monkeypatch.setattr(v, "STOCK_STATUS", dict(v.STOCK_STATUS))
-    monkeypatch.setattr(v, "STOCK_STATUS_TEXT", dict(v.STOCK_STATUS_TEXT))
+    monkeypatch.setattr(v.common, "STOCK_STATUS", dict(v.STOCK_STATUS))
+    monkeypatch.setattr(v.common, "STOCK_STATUS_TEXT", dict(v.STOCK_STATUS_TEXT))
     assert err(v.stock_status_code, "inspect") == (
         "unknown stock status 'inspect'; one of ok, attention, damaged, "
         "destroyed, rejected, lost, quarantined, returned")
     v.add_stock_status({"Inspect": 21})
     assert v.stock_status_code(" Inspect ") == 21
-    assert v.STOCK_STATUS_TEXT[21] == "inspect"
+    assert v.common.STOCK_STATUS_TEXT[21] == "inspect"
 
 
 # -- write log -------------------------------------------------------------

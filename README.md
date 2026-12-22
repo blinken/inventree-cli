@@ -284,12 +284,12 @@ def test_unapproved_supplier(monkeypatch):
 
     inventree_cli/api.py       the client: pagination, the one write function, the log
     inventree_cli/resolve.py   reference to record
-    inventree_cli/validate.py  the checks, as pure functions with no network
+    inventree_cli/validate/    the checks, as pure functions with no network
     inventree_cli/cmd_*.py     one module per noun
     inventree_cli/policy.py    the site policy base class
     tests/                     offline; run pytest
 
-To add a verb, put its check in `validate.py` as a pure function with a
+To add a verb, put its check in `validate/` as a pure function with a
 test, resolve references through `resolve.py`, and send the write
 through `Client.write()` and nothing else.
 

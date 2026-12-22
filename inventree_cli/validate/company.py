@@ -1,0 +1,138 @@
+"""Companies, supplier parts, locations and project codes."""
+
+import re
+
+from .. import CliError
+
+
+
+def check_company_create(name: str, existing: list[dict]) -> str:
+    """A new supplier record. Returns the stripped name."""
+    n = " ".join(name.split())
+    if not n:
+        raise CliError("company name is required")
+    for co in existing:
+        if (co.get("name") or "").strip().lower() == n.lower():
+            raise CliError(f"company {co.get('name')!r} already exists "
+                           f"(pk {co.get('pk')})")
+    return n
+
+
+def check_address_add(co: dict, existing: list[dict], title: str, line1: str,
+                      postcode: str, city: str, primary: bool) -> str:
+    """A postal address on a company record, the one the purchase order
+    prints. Returns the stripped title.
+
+    An address already on the record is never changed or demoted here, so
+    a new primary address is refused while another one holds the flag.
+    """
+    t = " ".join(title.split())
+    for label, value in (("title", t), ("line 1", line1.strip()),
+                         ("postcode", postcode.strip()), ("town or city", city.strip())):
+        if not value:
+            raise CliError(f"address {label} is required")
+    for ad in existing:
+        if (ad.get("title") or "").strip().lower() == t.lower():
+            raise CliError(f"{co.get('name')!r} already has an address titled "
+                           f"{ad.get('title')!r} (pk {ad.get('pk')})")
+        if ((ad.get("line1") or "").strip().lower() == line1.strip().lower()
+                and (ad.get("postal_code") or "").replace(" ", "").lower()
+                == postcode.replace(" ", "").lower()):
+            raise CliError(f"{co.get('name')!r} already has this address "
+                           f"(pk {ad.get('pk')})")
+    if primary:
+        held = [ad for ad in existing if ad.get("primary")]
+        if held:
+            raise CliError(f"{co.get('name')!r} already has a primary address "
+                           f"(pk {held[0].get('pk')}); change it in the web UI")
+    return t
+
+
+def check_company_is_supplier(company: dict):
+    if not company.get("is_supplier"):
+        raise CliError(f"company {company.get('name')!r} is not flagged as a "
+                       "supplier")
+
+
+def check_supplier_part_add(company: dict, part: dict, sku: str | None,
+                            existing: list[dict], maker: bool = False) -> str:
+    """Supplier part number for a new supplier-part record. `existing`
+    are the company's supplier parts. Returns the SKU."""
+    name = company.get("name")
+    if not company.get("is_supplier"):
+        raise CliError(f"{name} is not flagged as a supplier")
+    if not company.get("active", True):
+        raise CliError(f"{name} is inactive")
+    if maker and not company.get("is_manufacturer"):
+        raise CliError(f"{name} is not flagged as a manufacturer")
+    if not part.get("active"):
+        raise CliError(f"part {part.get('name')} is inactive")
+    if not part.get("purchaseable"):
+        raise CliError(f"part {part.get('name')} is not purchaseable")
+    s = " ".join((sku or part.get("name") or "").split())
+    if not s:
+        raise CliError("supplier part number is empty")
+    for e in existing:
+        if e.get("part") == part.get("pk"):
+            raise CliError(f"{name} already supplies {part.get('name')} "
+                           f"(supplier part {e.get('pk')}, {e.get('SKU')!r})")
+        if (e.get("SKU") or "").lower() == s.lower():
+            raise CliError(f"{name} already has a supplier part {s!r} "
+                           f"(pk {e.get('pk')}, part {e.get('part')})")
+    return s
+
+LOCATION_COPIED = ("parent", "structural", "external", "location_type")
+
+
+def check_location_create(name: str, description: str | None, like: dict,
+                          siblings: list[dict]) -> dict:
+    """Payload for a new stock location beside an existing one: same
+    parent, type and flags. `siblings` are the locations under that
+    parent."""
+    n = " ".join((name or "").split())
+    if not n:
+        raise CliError("location name is empty")
+    if len(n) > 100:
+        raise CliError("location name is longer than 100 characters")
+    if "/" in n:
+        raise CliError("location name must not contain '/'; it separates the path")
+    for s in siblings:
+        if (s.get("name") or "").lower() == n.lower():
+            raise CliError(f"location {s.get('pathstring') or n} already exists "
+                           f"(pk {s.get('pk')})")
+    d = like.get("description") if description is None else description
+    return {"name": n, "description": " ".join((d or "").split()),
+            **{k: like.get(k) for k in LOCATION_COPIED}}
+
+PACK_RE = re.compile(r"^(\d+(?:\.\d+)?)(?:\s*([A-Za-zµ]+))?$")
+
+
+def check_pack_quantity(pack: str) -> str:
+    """Pack quantity of a supplier part: a positive number, optionally
+    followed by a unit the server converts to the part's own (e.g. '1 m'
+    for a part stocked in mm). The server rejects a unit it cannot
+    convert."""
+    s = " ".join((pack or "").split())
+    m = PACK_RE.match(s)
+    if not m or float(m[1]) <= 0:
+        raise CliError(f"pack quantity {pack!r} is not a positive number with an "
+                       "optional unit, e.g. '100' or '1 m'")
+    return f"{m[1]} {m[2]}" if m[2] else m[1]
+
+
+def check_project_create(code: str, description: str, existing: list[dict]) -> dict:
+    """Payload for a new project code."""
+    c = (code or "").strip()
+    if not c:
+        raise CliError("project code is empty")
+    if len(c) > 50:
+        raise CliError(f"project code is {len(c)} characters; InvenTree allows 50")
+    for p in existing:
+        if (p.get("code") or "").lower() == c.lower():
+            raise CliError(f"project code {p.get('code')} already exists (pk {p.get('pk')})")
+    d = " ".join((description or "").split())
+    if not d:
+        raise CliError("description is empty")
+    if len(d) > 200:
+        raise CliError(f"description is {len(d)} characters; InvenTree allows 200")
+    return {"code": c, "description": d}

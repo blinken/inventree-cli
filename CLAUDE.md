@@ -70,7 +70,7 @@ comments, help text, commit messages and this file.
 | `inventree_cli/config.py` | `Config`: server, token, log path and defaults, from the environment |
 | `inventree_cli/policy.py` | `Policy`, the base class for site rules |
 | `inventree_cli/resolve.py` | command-line reference to server record |
-| `inventree_cli/validate.py` | status codes and the checks, as pure functions with no network |
+| `inventree_cli/validate/` | status codes and the checks, as pure functions with no network; one module per noun, all names importable from the package |
 | `inventree_cli/output.py` | table, key/value and JSON output |
 | `inventree_cli/testing.py` | `FakeClient`, `run`, `refused`; public, for testing a policy offline |
 | `inventree_cli/cmd_part.py` | `part`: show, list, create, BOM, parameters, test templates |
@@ -106,7 +106,7 @@ asked, and never use `--apply` against one without explicit approval.
 
 Adding a verb:
 
-1. Check in `validate.py` as a pure function.
+1. Check in `validate/` as a pure function.
 2. References through `resolve.py`.
 3. Parser and handler in the noun's `cmd_*.py`; send through
    `Client.write()` with a `target` that says in words what will happen,
