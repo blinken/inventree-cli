@@ -1,5 +1,6 @@
 """Reading stock."""
 
+from .. import common as common_steps
 from .. import resolve, validate
 from ..output import emit_json, kv, table
 from .shared import COLS, label_of
@@ -68,7 +69,7 @@ def list_(c, a):
     if a.location:
         params["location"] = resolve.location(c, a.location)["pk"]
     if a.status:
-        params["status"] = validate.stock_status_code(a.status)
+        params["status"] = common_steps.stock_status_code(c, a.status)
     if a.search:
         params["search"] = a.search
     if a.supplier:

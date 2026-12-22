@@ -1,6 +1,7 @@
 """Shared checks: statuses, dates, text, files and locations."""
 
 import datetime as dt
+import re
 from pathlib import Path
 
 from .. import CliError
@@ -135,6 +136,43 @@ def stock_status_code(name: str) -> int:
         raise CliError(f"unknown stock status {name!r}; one of "
                        + ", ".join(STOCK_STATUS))
     return STOCK_STATUS[key]
+
+
+def custom_stock_states(classes: dict | None) -> dict[str, int]:
+    """The stock states an instance has defined, from generic/status/."""
+    values = ((classes or {}).get("StockStatus") or {}).get("values") or {}
+    return {v["name"]: v["key"] for v in values.values() if v.get("custom")}
+
+
+READABLE = ("part/", "stock/", "order/", "build/", "company/", "bom/", "parameter/",
+            "project-code/", "generic/status/", "units/")
+
+
+def check_read_path(path: str) -> str:
+    """A path for `get`: records only, never users, settings or plugins.
+    No dots or escapes, so the prefix cannot be walked out of."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*/?", path):
+        raise CliError(f"{path!r} is not a path under api/; give filters with --param")
+    p = path.rstrip("/") + "/"
+    if not p.startswith(READABLE):
+        raise CliError(f"{p} is not readable by this command; it covers "
+                       + ", ".join(READABLE))
+    return p
+
+
+def check_read_params(given: list[str]) -> dict[str, str]:
+    params = {}
+    for item in given:
+        name, sep, value = item.partition("=")
+        if not sep or not name:
+            raise CliError(f"--param takes NAME=VALUE, got {item!r}")
+        # an export is a GET that makes a record on the server
+        if name == "format" or name.startswith("export"):
+            raise CliError(f"--param {name} is not allowed")
+        if name in params:
+            raise CliError(f"--param {name} is given twice")
+        params[name] = value
+    return params
 
 
 def check_attachment(path_exists: bool, size: int, upload_name: str,

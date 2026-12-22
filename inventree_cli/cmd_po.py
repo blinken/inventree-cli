@@ -353,7 +353,7 @@ def receive(c, a):
     part = c.get(f"part/{sp['part']}/")
     loc = resolve.location(c, a.location)
     validate.check_location(loc)
-    status = validate.stock_status_code(a.status)
+    status = common.stock_status_code(c, a.status)
     serials = validate.parse_serials(a.serials) if a.serials else None
     validate.check_po_receive(po, line, part, a.quantity, serials)
     code = validate.batch_text(a.batch, a.lot)

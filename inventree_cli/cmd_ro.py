@@ -206,7 +206,7 @@ def receive(c, a):
     validate.check_ro_receive(ro, line)
     loc = resolve.location(c, a.location)
     validate.check_location(loc)
-    status = validate.stock_status_code(a.status)
+    status = common.stock_status_code(c, a.status)
     item = c.get(f"stock/{line['item']}/")
     c.write("POST", f"order/ro/{ro['pk']}/receive/",
             {"items": [{"item": line["pk"], "status": status}], "location": loc["pk"],

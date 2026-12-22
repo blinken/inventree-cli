@@ -66,6 +66,14 @@ def notes_parser(s, flags):
     x.add_argument("--notes", required=True)
 
 
+def stock_status_code(c, name: str) -> int:
+    """A stock status by name. The instance's own states are read from
+    the server, only when the name is not a standard one."""
+    if name.strip().lower() not in validate.STOCK_STATUS:
+        validate.add_stock_status(validate.custom_stock_states(c.get("generic/status/")))
+    return validate.stock_status_code(name)
+
+
 def attach(c, a, model_type: str, pk: int, target: str, name_in_skip: str | None = None):
     """Upload a.file to a record, unless a file of that name is there."""
     path = Path(a.file)

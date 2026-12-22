@@ -4,15 +4,16 @@ import argparse
 import sys
 
 from . import CliError, validate
-from . import (cmd_attachment, cmd_barcode, cmd_build, cmd_category, cmd_company, cmd_location, cmd_part, cmd_po, cmd_project,
-               cmd_ro, cmd_so, cmd_stock, cmd_tag, cmd_test)
+from . import (cmd_attachment, cmd_barcode, cmd_build, cmd_category, cmd_company, cmd_get,
+               cmd_location, cmd_part, cmd_po, cmd_project, cmd_ro, cmd_so, cmd_stock, cmd_tag,
+               cmd_test)
 from .api import Client
 from .config import Config
 
 MODULES = {"part": cmd_part, "category": cmd_category, "stock": cmd_stock, "test": cmd_test,
            "company": cmd_company, "po": cmd_po, "build": cmd_build,
            "so": cmd_so, "ro": cmd_ro, "location": cmd_location, "project": cmd_project,
-           "attachment": cmd_attachment, "barcode": cmd_barcode, "tag": cmd_tag}
+           "attachment": cmd_attachment, "barcode": cmd_barcode, "tag": cmd_tag, "get": cmd_get}
 
 DESCRIPTION = ("Command-line tool for InvenTree. Writes are dry runs unless "
                "--apply is given; there are no delete verbs.")

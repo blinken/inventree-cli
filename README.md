@@ -50,9 +50,10 @@ serves both. Optional:
 | `INVENTREE_CLI_RESPONSIBLE` | owner group for a new purchase or sales order. Default: the token's user |
 
 Requires Python 3.11 or later; it is developed on 3.13. Tested against
-InvenTree 1.4.1 (API 511) with `inventree` 0.25.1. Status codes are InvenTree's defaults; an
-instance with custom stock states names them through `Config.stock_status`
-(see [Site policy](#site-policy)).
+InvenTree 1.4.1 (API 511) with `inventree` 0.25.1. Status codes are InvenTree's defaults. An
+instance's own stock states are read from the server when `--status`
+names one; `Config.stock_status` can add further names (see
+[Site policy](#site-policy)).
 
 ## Use
 
@@ -125,6 +126,7 @@ force a reading. The tool never guesses between two matches.
 | `attachment get <pk> [-o FILE]` | saves one of those files. Needs `--apply`; never overwrites |
 | `barcode scan <code>` | the record a barcode identifies |
 | `tag list [--kind K] [--search]`, `tag show <kind> <ref>` | tags in use; the tags on a record |
+| `get <path> [--param NAME=VALUE]…` | any other record endpoint, as JSON. Only under `part/`, `stock/`, `order/`, `build/`, `company/`, `bom/`, `parameter/`, `project-code/`, `generic/status/` and `units/` |
 
 ## Write verbs
 

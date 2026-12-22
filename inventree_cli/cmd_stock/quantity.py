@@ -1,5 +1,6 @@
 """Verbs that change how much stock there is."""
 
+from .. import common as common_steps
 from .. import resolve, validate
 from .shared import label_of
 
@@ -76,7 +77,7 @@ def create(c, a):
     if a.notes:
         payload["notes"] = a.notes
     if a.status:
-        payload["status"] = validate.stock_status_code(a.status)
+        payload["status"] = common_steps.stock_status_code(c, a.status)
     if a.supplier_part:
         sp = resolve.supplier_part(c, a.supplier_part)
         if sp.get("part") != part["pk"]:

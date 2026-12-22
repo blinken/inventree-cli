@@ -52,8 +52,9 @@ def attachments(c, a):
 
 def status(c, a):
     item = resolve.stock(c, a.ref)
-    code = validate.stock_status_code(a.status)
-    if item.get("status") == code:
+    code = common_steps.stock_status_code(c, a.status)
+    # an instance's own state is held beside the standard one it stands for
+    if (item.get("status_custom_key") or item.get("status")) == code:
         # The server writes no tracking entry, and so drops the note, when
         # the status is unchanged (seen 2026-11-07).
         print(f"no change: {label_of(item)} already {item.get('status_text')}"
