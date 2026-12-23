@@ -1,5 +1,5 @@
 """Every request a test makes through FakeClient, read or write, is held to
-InvenTree's published schema (api_511.json). The server ignores a query
+InvenTree's published schema (api_570.json). The server ignores a query
 filter or a field it does not know, so a misspelt one would otherwise pass."""
 
 import json
@@ -10,7 +10,7 @@ import pytest
 
 from inventree_cli.testing import FakeClient
 
-CONTRACT = json.loads(Path(__file__).with_name("api_511.json").read_text())
+CONTRACT = json.loads(Path(__file__).with_name("api_570.json").read_text())
 
 
 def operation(method: str, url: str):
@@ -26,7 +26,7 @@ def check_query(url: str, params: dict):
     names = set(params) | {p.split("=")[0] for p in query.split("&") if p}
     # pagination and detail switches are accepted beyond what is published
     # tags=true is published only for parts, but every serializer with a
-    # tags field honours it (read from 1.4.1 source 2026-12-22)
+    # tags field honours it (read from 1.7.7 source 2026-12-22)
     unknown = {n for n in names - set(known) - {"limit", "offset", "ordering", "search", "tags"}
                if not n.endswith("_detail")}
     assert not unknown, f"{key} has no filter {sorted(unknown)}"
@@ -67,6 +67,10 @@ def hold_to_the_schema(monkeypatch):
         record = kw.get("record_url")
         for u in record if isinstance(record, list) else [record] if record else []:
             check_query(u, {})
+        # these only run with --apply; run them here so that they cannot rot
+        for hook in ("created", "done"):
+            if kw.get(hook):
+                kw[hook]()
         return real_write(self, method, url, payload, **kw)
 
     monkeypatch.setattr(FakeClient, "list", list_)

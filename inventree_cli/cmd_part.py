@@ -61,7 +61,7 @@ def register(sub, common):
     x = s.add_parser("template-add", parents=[common],
                      help="add a test template to a part (write)")
     x.add_argument("ref", help="part")
-    x.add_argument("--name", required=True, help="test name, e.g. '02 Leak test'")
+    x.add_argument("--name", required=True, help="test name, e.g. 'Leak test'")
     x.add_argument("--description", default="")
     _template_flags(x)
     x = s.add_parser("template-set", parents=[common],
@@ -147,7 +147,7 @@ def register(sub, common):
     return s
 
 
-FLAGS = ("trackable", "assembly", "component", "purchaseable", "salable")
+FLAGS = ("trackable", "assembly", "component", "purchaseable", "salable", "consumable")
 
 
 def _template_flags(x):
@@ -183,7 +183,8 @@ def attach(c, a):
 
 def set_notes(c, a):
     p = resolve.part(c, a.ref)
-    common_steps.set_notes(c, a, f"part/{p['pk']}/", f"part {p['pk']} {p.get('name')}", {"part": p})
+    common_steps.set_notes(c, a, "part.part", p["pk"], f"part {p['pk']} {p.get('name')}",
+                           {"part": p})
 
 
 def attachments(c, a):
@@ -279,7 +280,7 @@ def bom(c, a):
         r["sub_units"] = (r.get("sub_part_detail") or {}).get("units")
     print(f"part {p['pk']} {p.get('name')} rev {p.get('revision')}")
     table(rows, [("pk", "pk", 6), ("part", "sub_part", 6), ("name", "sub_name", 32),
-                 ("qty", "quantity"), ("units", "sub_units"),
+                 ("qty", "quantity"), ("pieces", "piece_count"), ("units", "sub_units"),
                  ("note", "note", 40)], a.wide)
 
 
@@ -441,6 +442,12 @@ def set_(c, a):
         facts["used_in"] = used_in()
     if payload.get("trackable") is not None or payload.get("component") is False:
         facts["used_in"] = used_in()
+    if payload.get("trackable") is True:
+        # variants of an assembly use its inherited lines too
+        for line in [ln for ln in facts["used_in"] if ln.get("inherited")]:
+            facts["used_in"] += [
+                {"part": v["pk"], "part_detail": v}
+                for v in c.list("part/", limit=500, ancestor=line["part"])]
     if payload.get("trackable") is False:
         facts["serialised"] = c.list("stock/", limit=1, part=pk, serialized="true")
     if payload.get("assembly") is False:
@@ -464,12 +471,12 @@ def used_in(c, a):
     print(f"part {p['pk']} {p.get('name')}")
     table(rows, [("line", "pk", 6), ("assembly", "part", 8),
                  ("name", lambda r: (r.get("part_detail") or {}).get("name"), 32),
-                 ("qty", "quantity")], a.wide)
+                 ("qty", "quantity"), ("pieces", "piece_count")], a.wide)
 
 
-def _report(c, a, what: str):
+def _report(c, a, url: str):
     p = resolve.part(c, a.ref)
-    data = c.get(f"part/{p['pk']}/{what}/")
+    data = c.get(url.format(p["pk"]))
     if a.json:
         return emit_json(data)
     print(f"part {p['pk']} {p.get('name')}")
@@ -477,11 +484,11 @@ def _report(c, a, what: str):
 
 
 def requirements(c, a):
-    _report(c, a, "requirements")
+    _report(c, a, "part/{}/requirements/")
 
 
 def pricing(c, a):
-    _report(c, a, "pricing")
+    _report(c, a, "pricing/part/{}/")
 
 
 def _bom_line(c, assembly: dict, ref: str) -> dict:
@@ -576,7 +583,7 @@ def bom_validate(c, a):
 
 def price_break_add(c, a):
     p = resolve.part(c, a.ref)
-    url = f"part/{a.kind}-price/"
+    url = f"pricing/{a.kind}-price/"
     existing = c.list(url, limit=200, part=p["pk"])
     validate.check_price_break(p, a.kind, a.quantity, a.price, existing)
     payload = {"part": p["pk"], "quantity": a.quantity, "price": a.price}
@@ -604,14 +611,20 @@ def stocktake(c, a):
     setting = c.get_or_none("settings/global/STOCKTAKE_ENABLE/") or {}
     validate.check_stocktake_enabled(setting.get("value"))
     today = dt.date.today().isoformat()
-    if any((r.get("date") or "") >= today
-           for r in c.list("part/stocktake/", limit=200, part=p["pk"])):
+
+    def entries():  # newest first
+        return c.list("part/stocktake/", limit=200, part=p["pk"])
+
+    have = entries()
+    if any((r.get("date") or "") >= today for r in have):
         print(f"no change: part {p['pk']} already has a stocktake entry today")
         return
     c.write("POST", "part/stocktake/generate/",
             {"part": p["pk"], "generate_entry": True, "generate_report": False},
             target=f"part {p['pk']} {p.get('name')}: stocktake entry for {today}",
-            context={"part": p})
+            context={"part": p},
+            done=lambda: any(r.get("pk") not in {h.get("pk") for h in have}
+                             for r in entries()))
 
 
 

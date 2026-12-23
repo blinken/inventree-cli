@@ -83,7 +83,8 @@ def set_batch(c, a):
 
 def set_notes(c, a):
     item = resolve.stock(c, a.ref)
-    common_steps.set_notes(c, a, f"stock/{item['pk']}/", label_of(item), {"item": item})
+    common_steps.set_notes(c, a, "stock.stockitem", item["pk"], label_of(item),
+                           {"item": item})
 
 
 def set_supplier_part(c, a):

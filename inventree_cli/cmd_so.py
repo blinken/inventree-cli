@@ -395,17 +395,16 @@ def shipment_notes(c, a):
     if len(ships) != 1:
         raise CliError(f"{so['reference']} has {len(ships)} shipment(s) with "
                        f"reference {a.shipment!r}")
-    # read from its own URL: a list of shipments leaves notes out
-    sh = c.get(f"order/so/shipment/{ships[0]['pk']}/")
-    text = validate.check_shipment_notes(so, sh, a.notes)
-    if text is None:
+    sh = ships[0]
+    note = common_steps.note_of(c, "order.salesordershipment", sh["pk"])
+    current = (note or {}).get("content")
+    content = validate.check_shipment_notes(so, sh, current, a.notes)
+    if content is None:
         print("no change: the shipment notes already read as given")
         return
-    print(f"current: {sh.get('notes') or ''}")
-    c.write("PATCH", f"order/so/shipment/{sh['pk']}/", {"notes": text},
-            target=f"SO {so['reference']} shipment {sh['reference']}: notes",
-            record_url=f"order/so/shipment/{sh['pk']}/")
-
+    print(f"current: {validate.note_text(current)}")
+    common_steps.write_note(c, note, "order.salesordershipment", sh["pk"], content,
+                            target=f"SO {so['reference']} shipment {sh['reference']}: notes")
 
 def show(c, a):
     so = resolve.so(c, a.ref)
@@ -511,7 +510,8 @@ def pdf(c, a):
 
 def set_notes(c, a):
     so = resolve.so(c, a.ref)
-    common_steps.set_notes(c, a, f"order/so/{so['pk']}/", f"SO {so['reference']}", {"so": so})
+    common_steps.set_notes(c, a, "order.salesorder", so["pk"], f"SO {so['reference']}",
+                           {"so": so})
 
 
 def attachments(c, a):

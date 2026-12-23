@@ -77,7 +77,7 @@ comments, help text, commit messages and this file.
 | `inventree_cli/testing.py` | `FakeClient`, `run`, `refused`; public, for testing a policy offline |
 | `inventree_cli/cmd_part.py` | `part`: show, list, create, fields and flags, BOM, parameters, pricing, test templates |
 | `inventree_cli/cmd_category.py` | `category`: part categories |
-| `inventree_cli/common.py` | steps several nouns share: record kinds, attachments, notes, labels, report PDFs, holds |
+| `inventree_cli/common.py` | steps several nouns share: record kinds, attachments, notes, history, labels, report PDFs, holds |
 | `inventree_cli/cmd_attachment.py` | `attachment`: save an attached file |
 | `inventree_cli/cmd_barcode.py` | `barcode`: scan and link |
 | `inventree_cli/cmd_tag.py` | `tag`: list, show, add |
@@ -92,7 +92,7 @@ comments, help text, commit messages and this file.
 | `inventree_cli/cmd_to.py` | `to`: transfer orders |
 | `inventree_cli/cmd_location.py` | `location`: list, create |
 | `inventree_cli/cmd_project.py` | `project`: project codes |
-| `tests/test_client_write.py` | the write path, the log, `connect()`, and that no module deletes |
+| `tests/test_client_write.py` | the write path, the log, background tasks, `connect()`, and that no module deletes |
 | `tests/test_attachments.py` | attachment verbs and downloads |
 | `tests/test_get.py` | `get`, and stock states read from the server |
 | `tests/test_cmd_so.py` | sales order verbs: wiring and requests, against a stub |
@@ -105,7 +105,7 @@ comments, help text, commit messages and this file.
 | `tests/test_validate.py` | the other checks in `validate.py` |
 | `tests/live/test_live.py` | opt-in round trips against a throwaway server |
 | `tests/conftest.py` | holds every FakeClient request to the published API schema |
-| `tests/api_511.json`, `tests/make_contract.py` | the schema's fields and filters, and the script that rebuilds them |
+| `tests/api_570.json`, `tests/make_contract.py` | the schema's fields and filters, and the script that rebuilds them |
 | `pyproject.toml` | packaging metadata and version |
 | `MANIFEST.in`, `.gitattributes` | keep this file out of the source distribution and source archives |
 | `.github/workflows/test.yml` | pytest on Python 3.11 to 3.13 |

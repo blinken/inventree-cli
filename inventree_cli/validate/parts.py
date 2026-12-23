@@ -44,7 +44,9 @@ def _choices(spec: str | None) -> str | None:
 
 def template_key(name: str) -> str:
     """InvenTree derives the template key from the name this way."""
-    return re.sub(r"[^a-z0-9]", "", name.lower())
+    key = "".join(ch for ch in name.strip().lower().replace(" ", "")
+                  if ch.isprintable() and (ch.isidentifier() or ch.isalnum()))
+    return f"_{key}" if key and not key[0].isidentifier() else key
 
 TEMPLATE_DESCRIPTION_MAX = 100  # server limit, seen 2026-11-07
 
@@ -104,7 +106,7 @@ def check_template_set(template: dict, description: str | None, flags: dict,
 
 
 PART_COPIED = ("category", "component", "purchaseable", "salable", "trackable",
-               "testable", "assembly", "units")
+               "testable", "assembly", "consumable", "units")
 
 
 def check_part_create(name: str, description: str, like: dict,
@@ -337,7 +339,7 @@ def check_part_set(part: dict, payload: dict, *, same_name=(), stock=(),
         raise CliError("minimum stock must not be negative")
     if payload.get("trackable") is True:
         # The server sets the flag on every assembly using the part
-        # (1.4.1 source, 2026-12-22).
+        # (1.7.7 source, 2026-12-22).
         others = sorted({(line.get("part_detail") or {}).get("name") or str(line.get("part"))
                          for line in used_in
                          if not (line.get("part_detail") or {}).get("trackable")})

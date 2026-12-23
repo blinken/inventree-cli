@@ -6,7 +6,7 @@ verb passes it. Nothing reaches a server, and nothing can be applied.
 
 from . import CliError
 from .__main__ import MODULES, build_parser
-from .api import Client
+from .api import TESTED_API, Client
 from .config import Config
 from .policy import Policy
 
@@ -31,6 +31,7 @@ class FakeClient(Client):
         self.argv = []
         self.args = None
         self.api = None
+        self.api_version = TESTED_API
         self.data = {**USER, **data}
         self.lists = []
 

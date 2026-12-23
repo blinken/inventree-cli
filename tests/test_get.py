@@ -8,8 +8,8 @@ from support import refusal, sent
 from inventree_cli import validate as v
 from inventree_cli.testing import FakeClient, run
 
-COVERS = ("part/, stock/, order/, build/, company/, bom/, parameter/, project-code/, "
-          "generic/status/, units/")
+COVERS = ("part/, stock/, order/, build/, company/, bom/, parameter/, pricing/, note/, "
+          "project-code/, generic/status/, units/")
 
 
 def test_get_prints_the_answer_and_limits_a_list(capsys):
@@ -66,23 +66,31 @@ def standard_states(monkeypatch):
     monkeypatch.setattr(v, "STOCK_STATUS_TEXT", v.common.STOCK_STATUS_TEXT)
 
 
-ITEM = {"pk": 5, "serial": "S1", "status": 10, "status_text": "OK",
+ITEM = {"pk": 405, "serial": "Q395", "status": 10, "status_text": "OK",
         "part_detail": {"name": "WIDGET-A"}}
 
 
 def test_a_state_of_the_instance_is_read_from_the_server(standard_states):
-    data = {"stock/5/": ITEM, "generic/status/": STATES}
-    assert sent("stock", "status", "pk:5", "--status", "awaiting_test", data=data) == (
-        "stock.status", "POST", "stock/change_status/", {"items": [5], "status": 11, "note": ""})
+    data = {"stock/405/": ITEM, "generic/status/": STATES}
+    assert sent("stock", "status", "pk:405", "--status", "awaiting_test", data=data) == (
+        "stock.status", "POST", "stock/change_status/", {"items": [405], "status": 11, "note": ""})
 
 
 def test_leaving_an_instance_state_for_the_one_it_stands_for_is_a_change(standard_states):
-    data = {"stock/5/": {**ITEM, "status_custom_key": 11}}
-    assert sent("stock", "status", "pk:5", "--status", "ok", data=data)[3] == {
-        "items": [5], "status": 10, "note": ""}
+    data = {"stock/405/": {**ITEM, "status_custom_key": 11}}
+    assert sent("stock", "status", "pk:405", "--status", "ok", data=data)[3] == {
+        "items": [405], "status": 10, "note": ""}
 
 
 def test_an_unknown_state_is_still_refused(standard_states):
-    assert refusal("stock", "status", "pk:5", "--status", "lost-ish",
-                   data={"stock/5/": ITEM, "generic/status/": STATES}).startswith(
+    assert refusal("stock", "status", "pk:405", "--status", "lost-ish",
+                   data={"stock/405/": ITEM, "generic/status/": STATES}).startswith(
         "unknown stock status 'lost-ish'; one of ok, attention, damaged")
+
+
+def test_get_reads_notes(capsys):
+    rows = [{"pk": 127, "content": "<p>x</p>"}]
+    run(FakeClient(**{"note/": lambda **params: {**params, "results": rows}}),
+        "get", "note", "--param", "model_type=stock.stockitem", "--param", "model_id=405")
+    assert json.loads(capsys.readouterr().out) == {
+        "model_type": "stock.stockitem", "model_id": "405", "limit": 200, "results": rows}

@@ -52,8 +52,6 @@ def register(sub, flags):
     x = s.add_parser("complete", parents=[flags],
                      help="move or consume the allocated stock (write)")
     x.add_argument("ref")
-    x.add_argument("--allow-delete", action="store_true",
-                   help="consume even where the server then deletes the item")
     x = s.add_parser("attach", parents=[flags], help="upload a file to an order (write)")
     x.add_argument("ref")
     common.attach_parser(x)
@@ -183,17 +181,6 @@ def _line(c, order, ref):
     return hits[0]
 
 
-def _is_variant(c, part: int, of: int) -> bool:
-    """The server's own test of an allocation's part never fails."""
-    seen = set()
-    while part and part not in seen:
-        if part == of:
-            return True
-        seen.add(part)
-        part = c.get(f"part/{part}/").get("variant_of")
-    return False
-
-
 def _under(c, location: int | None, source: dict | None) -> bool:
     if source is None:
         return True
@@ -204,6 +191,7 @@ def _under(c, location: int | None, source: dict | None) -> bool:
 
 
 def allocate(c, a):
+    validate.check_to_server(c.api_version)
     order = resolve.to(c, a.ref)
     line = _line(c, order, a.line)
     if a.stock:
@@ -223,12 +211,9 @@ def allocate(c, a):
     validate.check_to_line_room(order, line, total)
     source = _location(c, order.get("take_from"))
     for item, quantity in chosen:
-        claimed = sum(float(x.get("quantity") or 0) for x in c.list(
-            "order/transfer-order-allocation/", limit=1000, item=item["pk"],
-            outstanding="true"))
         validate.check_to_item(
-            order, item, quantity, right_part=_is_variant(c, item["part"], line["part"]),
-            in_source=_under(c, item.get("location"), source), claimed=claimed)
+            order, item, quantity, right_part=common.is_variant(c, item["part"], line["part"]),
+            in_source=_under(c, item.get("location"), source))
     what = ", ".join(f"{q:g} of stock pk {i['pk']}" for i, q in chosen)
     c.write("POST", f"{_url(order)}allocate/",
             {"items": [{"line_item": line["pk"], "stock_item": i["pk"], "quantity": q}
@@ -242,30 +227,30 @@ def complete(c, a):
     order = resolve.to(c, a.ref)
     destination = _location(c, order.get("destination"))
     validate.check_to_complete(order, destination, _lines(c, order))
+    validate.check_to_server(c.api_version)
     needed: dict[int, float] = {}
     for x in _allocations(c, order):
         needed[x["item"]] = needed.get(x["item"], 0) + float(x.get("quantity") or 0)
-    items, snapshots = [], {}
+    items = []
     for pk, quantity in needed.items():
         item = c.get(f"stock/{pk}/")
         validate.check_to_completing_item(order, item, quantity)
         items.append(item)
-        if order.get("consume"):
-            gone = common.deletion(c, a, item, float(item["quantity"]) - quantity)
-            if gone:
-                snapshots[pk] = gone["snapshot"]
     for item in items:
         verb = "consume" if order.get("consume") else "move"
+        left = float(item["quantity"]) - needed[item["pk"]]
         print(f"{verb} {needed[item['pk']]:g} of {float(item['quantity']):g} "
-              f"from stock pk {item['pk']}")
+              f"from stock pk {item['pk']}"
+              + ("; it stays in stock records at 0" if order.get("consume") and left <= 0
+                 else ""))
     where = "consumed" if order.get("consume") else f"moved to {_path(destination)}"
     c.write("POST", f"{_url(order)}complete/", {"accept_incomplete_allocation": False},
             target=f"{_label(order)} -> Complete; stock {where}",
             record_url=[_url(order), *(f"stock/{pk}/" for pk in needed)],
             # a partial move splits the item
             created=None if order.get("consume") else lambda: [
-                r for pk in needed for r in c.list("stock/", limit=1000, ancestor=pk)],
-            snapshot=snapshots or None, context={"to": order, "items": items})
+                r for pk in needed for r in common.split_from(c, pk)],
+            context={"to": order, "items": items})
 
 
 def pdf(c, a):
@@ -276,7 +261,8 @@ def pdf(c, a):
 
 def set_notes(c, a):
     order = resolve.to(c, a.ref)
-    common.set_notes(c, a, _url(order), f"TO {order['reference']}", {"to": order})
+    common.set_notes(c, a, "order.transferorder", order["pk"], f"TO {order['reference']}",
+                     {"to": order})
 
 
 def attachments(c, a):

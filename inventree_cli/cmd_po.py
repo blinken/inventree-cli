@@ -219,7 +219,7 @@ def add_line(c, a):
                "notes": a.notes,
                # else the server adds the quantity to a like line and drops
                # this price and note. Repricing is off by default on a new
-               # line, unlike a PATCH (1.4.1 source, 2026-12-22)
+               # line, unlike a PATCH (1.7.7 source, 2026-12-22)
                "auto_pricing": False, "merge_items": False}
     if not payload["purchase_price_currency"]:
         del payload["purchase_price_currency"]
@@ -274,7 +274,7 @@ def set_line(c, a):
     # The server refuses a line PATCH that omits the order or the
     # supplier part, so the line's own values are sent back unchanged.
     # A PATCH that does not say otherwise has the server recalculate the
-    # price from the supplier's price breaks (1.4.1 source, 2026-12-22).
+    # price from the supplier's price breaks (1.7.7 source, 2026-12-22).
     payload = {"order": po["pk"], "part": line["part"], "auto_pricing": False, **payload}
     c.write("PATCH", f"order/po-line/{line['pk']}/", payload,
             target=f"{_label(po)}: line {line['pk']} {line.get('sku')}",
@@ -324,7 +324,7 @@ def pdf(c, a):
             c.write("POST", "attachment/",
                     {"model_type": "purchaseorder", "model_id": po["pk"],
                      "comment": f"Order as rendered {stamp}"},
-                    target=_label(po),
+                    target=_label(po), context={"po": po},
                     files={"attachment": (f"PurchaseOrder-{po['reference']}_{stamp}.pdf", fo)})
 
 
@@ -345,7 +345,7 @@ def attach(c, a):
 
 def set_notes(c, a):
     po = resolve.po(c, a.ref)
-    common.set_notes(c, a, f"order/po/{po['pk']}/", f"PO {po['reference']}", {"po": po})
+    common.set_notes(c, a, "order.purchaseorder", po["pk"], f"PO {po['reference']}", {"po": po})
 
 
 def attachments(c, a):

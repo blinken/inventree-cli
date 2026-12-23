@@ -193,3 +193,10 @@ def test_a_transfer_order_moves_what_was_allocated(server, cli, made):
     moved = server.get("stock/", location=made.b["pk"], limit=10)["results"]
     assert [item["quantity"] for item in moved] == [1]
     assert server.get(f"stock/{stock}/")["quantity"] == 2
+
+
+def test_notes_given_to_new_stock_are_stored(cli, made):
+    cli("stock", "create", "--part", f"pk:{made.part['pk']}", "--quantity", 1,
+        "--location", f"pk:{made.a['pk']}", "--notes", "kept with it", "--apply")
+    pk = cli.log()[-1]["response"]["model_id"]
+    assert "kept with it" in cli("stock", "show", f"pk:{pk}")

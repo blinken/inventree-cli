@@ -74,8 +74,6 @@ def create(c, a):
     code = validate.batch_text(a.batch, a.lot)
     if code:
         payload["batch"] = code
-    if a.notes:
-        payload["notes"] = a.notes
     if a.status:
         payload["status"] = common_steps.stock_status_code(c, a.status)
     if a.supplier_part:
@@ -93,8 +91,14 @@ def create(c, a):
     # line's received quantity untouched. That is what `po receive` is for.
     target = (f"part {part['pk']} {part.get('IPN') or ''} {part.get('name')} "
               f"rev {part.get('revision') or '-'} -> {loc.get('pathstring')}")
-    c.write("POST", "stock/", payload, target=target,
-            context={"part": part, "location": loc, "serials": serials})
+    notes = (a.notes or "").strip()
+    if notes:
+        common_steps.check_new_note(c, notes)
+    resp = c.write("POST", "stock/", payload, target=target,
+                   context={"part": part, "location": loc, "serials": serials})
+    if notes:
+        common_steps.add_note(c, "stock.stockitem", resp, notes, "stock item",
+                              "stock set-notes")
 
 
 def split(c, a):
@@ -106,8 +110,8 @@ def split(c, a):
         loc = c.get(f"stock/location/{item['location']}/")
     validate.check_location(loc)
     # A transfer of less than the whole quantity is how the server
-    # splits: the new item copies the batch, status, notes and order
-    # link, and the tracking history of each records the split.
+    # splits: the new item copies the batch, status, order link and test
+    # results, but not the notes or earlier history.
     payload = {"items": [{"pk": item["pk"], "quantity": a.quantity}],
                "location": loc["pk"], "notes": "Split into packaging units"}
     c.write("POST", "stock/transfer/", payload,
@@ -115,7 +119,7 @@ def split(c, a):
                    f"{float(item.get('quantity') or 0):g} into a new item at "
                    f"{loc.get('pathstring') or loc.get('name')}",
             record_url=f"stock/{item['pk']}/",
-            created=lambda: c.list("stock/", limit=1000, ancestor=item["pk"]))
+            created=lambda: common_steps.split_from(c, item["pk"]))
 
 
 def _adjust(c, url: str, item: dict, quantity: float, notes: str, target: str,
@@ -147,12 +151,20 @@ def remove(c, a):
 
 
 def count(c, a):
-    # An unchanged count is still sent: it records the stocktake date.
     item = resolve.stock(c, a.ref)
     validate.check_stock_count(item, a.quantity)
+    loc = resolve.location(c, a.location) if a.location else None
+    # The server stamps the stocktake date of a serialised item on every
+    # count, of a bulk one only when the count changes something (1.7.7
+    # source, 2026-12-22).
+    if (not item.get("serial")
+            and (loc is None or loc["pk"] == item.get("location"))
+            and validate.exact(a.quantity) == validate.exact(item.get("quantity"))):
+        print(f"no change: {label_of(item)} already holds {a.quantity:g}; the server "
+              "records no stocktake date for an unchanged count")
+        return
     extra, where, records = {}, "", {}
-    if a.location:
-        loc = resolve.location(c, a.location)
+    if loc:
         validate.check_location(loc)
         extra["location"] = loc["pk"]
         records["location"] = loc

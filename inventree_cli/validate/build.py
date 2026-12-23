@@ -27,7 +27,7 @@ def check_build_output(build: dict, output: dict):
 def check_auto_allocate(candidates: list[dict]):
     """The server takes anything it counts as available, which includes
     Attention, Damaged and Returned stock, and does so in a background task,
-    so it is checked beforehand (1.4.1 source, 2026-12-22)."""
+    so it is checked beforehand (1.7.7 source, 2026-12-22)."""
     bad = [s for s in candidates if s.get("status") != 10
            and exact(s.get("quantity")) > exact(s.get("allocated"))]
     if bad:
@@ -38,9 +38,11 @@ def check_auto_allocate(candidates: list[dict]):
 
 
 def check_build_allocate(build: dict, line: dict, item: dict, quantity: float | None,
-                         output: dict | None, bom_item: dict) -> float:
+                         output: dict | None, bom_item: dict,
+                         variant: bool = False) -> float:
     """Returns the quantity to allocate after checking the line, the stock
-    item and the output against each other. Never over-allocates."""
+    item and the output against each other. Never over-allocates. `variant`
+    says the item's part is a variant of the line's."""
     check_build_open(build)
     if line.get("build") != build.get("pk"):
         raise CliError(f"build line {line.get('pk')} is not on build "
@@ -50,9 +52,7 @@ def check_build_allocate(build: dict, line: dict, item: dict, quantity: float | 
                        "track allocations for it")
     part_name = (line.get("part_detail") or {}).get("name") or line.get("part")
     item_part = item.get("part")
-    variant_of = (item.get("part_detail") or {}).get("variant_of")
-    if item_part != line.get("part") and not (
-            line.get("allow_variants") and variant_of == line.get("part")):
+    if item_part != line.get("part") and not (line.get("allow_variants") and variant):
         raise CliError(f"stock item {item.get('pk')} is part "
                        f"{(item.get('part_detail') or {}).get('name') or item_part}, "
                        f"line {line.get('pk')} needs {part_name}")
@@ -75,12 +75,16 @@ def check_build_allocate(build: dict, line: dict, item: dict, quantity: float | 
             raise CliError(f"line {line.get('pk')} {part_name} is trackable; "
                            "give --output (the build output the item goes into)")
         check_build_output(build, output)
-        per_unit = float(bom_item.get("quantity") or 0) * float(output.get("quantity") or 1)
+        # a BOM line's quantity is per piece, and it may need several
+        pieces = int(bom_item.get("piece_count") or 1)
+        per_unit = exact(float(bom_item.get("quantity") or 0) * pieces
+                         * float(output.get("quantity") or 1))
         if quantity is None:
             quantity = per_unit
-        elif quantity != per_unit:
+        elif exact(quantity) != per_unit:
+            each = f"{pieces} x " if pieces != 1 else ""
             raise CliError(f"trackable line: quantity must be {per_unit:g} for this "
-                           f"output (BOM {bom_item.get('quantity')} per unit)")
+                           f"output (BOM {each}{bom_item.get('quantity')} per unit)")
     elif output is not None:
         raise CliError(f"line {line.get('pk')} {part_name} is not trackable; "
                        "allocate without --output")
@@ -168,8 +172,8 @@ def check_build_complete_outputs(build: dict, outputs: list[dict],
                                  results: dict[int, list[dict]]):
     """Each output is an incomplete output of the build, and its latest
     result for every enabled, required test template is a pass: an
-    output is released only on test. The server enforces the same rule;
-    a failed output stays in production until someone decides what
+    output is released only on test. The server enforces this only if set
+    to, so this check is the guard. A failed output stays in production until someone decides what
     becomes of it."""
     if build.get("status") != 20:
         raise CliError(f"build {build.get('reference')} is not in Production")

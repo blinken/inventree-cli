@@ -49,11 +49,20 @@ serves both. Optional:
 | `INVENTREE_CLI_COUNTRY` | country for `company address-add` without `--country` |
 | `INVENTREE_CLI_RESPONSIBLE` | owner group for a new purchase or sales order. Default: the token's user |
 
-Requires Python 3.11 or later; it is developed on 3.13. Tested against
-InvenTree 1.4.1 (API 511) with `inventree` 0.25.1. Status codes are InvenTree's defaults. An
-instance's own stock states are read from the server when `--status`
-names one; `Config.stock_status` can add further names (see
-[Site policy](#site-policy)).
+Requires Python 3.11 or later; it is developed on 3.13. Written for
+InvenTree 1.7.7 (API 570) with `inventree` 0.25.1, and checked against that
+version's source and published API schema rather than a running server.
+Status codes are InvenTree's defaults. An instance's own stock states are
+read from the server when `--status` names one; `Config.stock_status` can
+add further names (see [Site policy](#site-policy)).
+
+### Server versions
+
+A server with another API version gets a warning on stderr and the command
+carries on. Check the result of any write there: InvenTree ignores fields
+and filters it does not know. A server older than 570 has no note or
+history endpoints for this tool to use, and `to allocate` and `to complete`
+are refused on it.
 
 ## Use
 
@@ -74,6 +83,21 @@ refused or not found, 2 API error.
    and appends one JSON line to the write log: the command line, the
    payload, and for a change to an existing record the record read from
    the server immediately before and after.
+
+Some actions InvenTree finishes in a background worker after it has
+answered: completing and scrapping build outputs, finishing a build,
+consuming and auto-allocating, sending a shipment, validating a BOM,
+taking stock, and rendering labels and reports. The tool waits up to 60
+seconds. If there is still no result it prints `queued` in place of
+`applied`; if the server says the work failed, that is an error (exit 2).
+A build finish or stocktake that fails on the server cannot be told from
+one still waiting, and shows as `queued`. Such a write is logged twice:
+once before the wait, marked `"task": "waiting"`, and again with the
+outcome.
+
+A change to a record is also an error where the server's answer leaves out
+a field that was sent: InvenTree ignores a field it does not know and still
+reports success. The log entry names the field.
 
 All of this happens in one function, `Client.write()`, which accepts
 POST and PATCH and nothing else. The one POST outside it is `barcode
@@ -109,7 +133,7 @@ force a reading. The tool never guesses between two matches.
 | `category list [--search]`, `category show <ref>` | part categories |
 | `stock show <ref>` | one item with its attachments |
 | `stock list [--part] [--batch] [--location] [--serial-prefix] [--serial-from] [--serial-to] [--status] [--search] [--supplier] [--customer] [--allocated] [--expired] [--expiry-before] [--all]` | items in stock; `--all` includes consumed and sold |
-| `stock history <ref>` | an item's tracking history |
+| `stock history <ref>` | an item's history, from the server's audit log; empty where that is turned off |
 | `stock serials <part>` | a part's latest and next serial number |
 | `stock tests <ref>` | test results on an item |
 | `stock label <ref>…` | with no `--template`, the stock label templates |
@@ -127,7 +151,7 @@ force a reading. The tool never guesses between two matches.
 | `attachment get <pk> [-o FILE]` | saves one of those files. Needs `--apply`; never overwrites |
 | `barcode scan <code>` | the record a barcode identifies |
 | `tag list [--kind K] [--search]`, `tag show <kind> <ref>` | tags in use; the tags on a record |
-| `get <path> [--param NAME=VALUE]…` | any other record endpoint, as JSON. Only under `part/`, `stock/`, `order/`, `build/`, `company/`, `bom/`, `parameter/`, `project-code/`, `generic/status/` and `units/` |
+| `get <path> [--param NAME=VALUE]…` | any other record endpoint, as JSON. Only under `part/`, `stock/`, `order/`, `build/`, `company/`, `bom/`, `parameter/`, `pricing/`, `note/`, `project-code/`, `generic/status/` and `units/` |
 
 ## Write verbs
 
@@ -141,10 +165,10 @@ Each is a dry run unless `--apply` is given.
 | `part create … --category C` | name unused; category not structural. Flags are the server's defaults |
 | `part create … --variant-of T` | T is an active template; its category and flags are copied |
 | `part create … --revision-of P --revision R` | P is not itself a revision or a template; the revision code is unused |
-| `part set <ref> [--name] [--revision] [--keywords] [--units] [--link] [--minimum-stock] [--category] [--default-location] [--active\|--inactive] [--locked\|--unlocked] [--[no-]trackable] [--[no-]assembly] [--[no-]component] [--[no-]purchaseable] [--[no-]salable]` | sends only what differs. Refused: units on a part in use; `--trackable` where it would spread to other assemblies; dropping a flag that serialised stock or a BOM depends on |
+| `part set <ref> [--name] [--revision] [--keywords] [--units] [--link] [--minimum-stock] [--category] [--default-location] [--active\|--inactive] [--locked\|--unlocked] [--[no-]trackable] [--[no-]assembly] [--[no-]component] [--[no-]purchaseable] [--[no-]salable] [--[no-]consumable]` | sends only what differs. Refused: units on a part in use; `--trackable` where it would spread to other assemblies, variants that inherit a BOM line among them; dropping a flag that serialised stock or a BOM depends on |
 | `category create --name N (--like C \| --parent C)` | name unused under the same parent |
 | `category set <ref> [--name] [--description] [--parent] [--default-location] [--keywords]` | no name clash; not into its own subtree |
-| `part bom-add <assembly> --part P --quantity N [--note]` | assembly active and not locked; component active, flagged component, not already on the BOM, not the assembly itself; a trackable component needs a trackable assembly |
+| `part bom-add <assembly> --part P --quantity N [--note]` | assembly active and not locked; component active, flagged component, not already on the BOM, not the assembly itself; a trackable component needs a trackable assembly. The quantity is per piece, where the web UI has given a line several pieces |
 | `part bom-set <assembly> --line L [--quantity] [--note] [--reference] [--optional\|--not-optional]` | assembly not locked; the line is its own, not inherited |
 | `part substitute-add <assembly> --line L --substitute P` | as above; substitute active, a component, not already listed |
 | `part bom-copy <assembly> --from <assembly>` | target not locked; no component in common; a trackable component needs a trackable target. Copies the source's own lines, not inherited ones. Nothing on the target is removed |
@@ -180,14 +204,14 @@ Each is a dry run unless `--apply` is given.
 | `stock create --part P --location L (--serials S,S \| --quantity N) [--batch B \| --lot L] [--status S]` | part active, trackable if serialised; location not structural; serials an explicit list with no ranges or duplicates, none already in use |
 | `stock add <ref> --quantity N [--notes]` | item held, not serialised; whole numbers for a trackable part |
 | `stock remove <ref> --quantity N --notes "…"` | as `add`; never more than is unallocated. See [Deletion](#deletion) |
-| `stock count <ref> --quantity N [--location L] [--notes]` | item held; not below what is allocated; a serialised item counts as 1. See [Deletion](#deletion) |
+| `stock count <ref> --quantity N [--location L] [--notes]` | item held; not below what is allocated; a serialised item counts as 1. An unchanged count of a bulk item where it already is, is not sent: the server records no stocktake date for it. See [Deletion](#deletion) |
 | `stock serialise <ref> --serials S,S --location L` | part trackable; serials unused; no more than is unallocated. See [Deletion](#deletion) |
 | `stock set <ref> [--expiry D] [--packaging] [--link] [--owner G] [--keep-when-empty]` | sends only the fields that differ; never clears one |
 | `stock status <ref> --status S [--notes]` | status known. Uses the change-status action, so the note lands in the tracking history |
 | `stock set-notes <ref> --notes "…"` | not empty |
 | `stock set-batch <ref> --batch B` | the item has no batch code yet |
 | `stock set-supplier-part <ref> --supplier-part SP` | the item has none; it was not received on a purchase order |
-| `stock split <ref> --quantity N [--location L]` | item in stock, not serialised; less than the whole quantity |
+| `stock split <ref> --quantity N [--location L]` | item in stock, not serialised; less than the whole quantity and no more than is unallocated |
 | `stock move <ref>… --location L` | items in stock; location not structural |
 | `stock install <ref> --item S [--quantity N]` | item held and OK, its part on the BOM, no more than is unallocated |
 | `stock uninstall <ref> --location L` | item is installed in another |
@@ -208,9 +232,15 @@ A `<kind>` is `part`, `stock`, `location`, `company`, `po`, `so`, `ro`,
 
 | Command | Checked before sending |
 |---|---|
-| `part set-notes <ref> --notes "…"`, and the same for `po`, `so`, `ro`, `to` | not empty; replaces the notes |
+| `part set-notes <ref> --notes "…"`, and the same for `stock`, `build`, `po`, `so`, `ro`, `to` | not empty; replaces the record's note. Refused if the note holds an image, or for text the server would alter |
 | `tag add <kind> <ref> <tag>…` | the record's current tags are kept; one already there is not repeated |
 | `barcode link <kind> <ref> <code>` | the record has no custom barcode; the code identifies no other record. Not for companies |
+
+A note is given as plain text and stored as a paragraph per line, so
+replacing one written in the web UI drops its formatting; the write log
+keeps the old version. `stock create --notes` and `build create --notes`
+send the note as a second request, after the record exists. Separately, the
+`--notes` that an action records in history are limited to 512 characters.
 
 ### Labels and report PDFs
 
@@ -265,7 +295,7 @@ removal. The server checks little of this itself, so the tool does.
 | `to add-line <ref> --part P --quantity N` | order open; part active, not virtual, not already listed; whole numbers for a trackable part |
 | `to issue <ref>`, `to hold <ref>` | state allows it; issue needs a line. `to issue` takes it off hold |
 | `to allocate <ref> --line L (--serials S,S \| --stock S --quantity N)` | the item is the line's part or a variant, in stock, under the source; never more than is free, counting other transfer orders, or than the line needs. Nothing serialised on a consume order |
-| `to complete <ref>` | order Issued, every line fully allocated, each item still in stock with enough free. A consume order may need `--allow-delete`: see [Deletion](#deletion) |
+| `to complete <ref>` | order Issued, every line fully allocated, each item still in stock and not allocated beyond its quantity. A consume order leaves an emptied item in the records at 0 |
 | `to attach <ref> <file>`, `to pdf <ref>` | as for other orders |
 
 ### Build orders
@@ -276,7 +306,7 @@ removal. The server checks little of this itself, so the tool does.
 | `build set-notes <ref> --notes "…"` | not empty |
 | `build issue <ref>` | build Pending or On Hold |
 | `build add-outputs <ref> --serials S,S` | build in Production; serials not in use; no more outputs than the build has room for |
-| `build allocate <ref> --line L --stock S [--quantity N] [--output O]` | item is the line's part, in stock and OK; never more than the item has free or the line still needs (consumed stock counts); a trackable line needs `--output` |
+| `build allocate <ref> --line L --stock S [--quantity N] [--output O]` | item is the line's part, or a variant where the line allows one, in stock and OK; never more than the item has free or the line still needs (consumed stock counts); a trackable line needs `--output`, and takes the BOM quantity times its pieces for that output |
 | `build auto-allocate <ref>`, `build unallocate <ref> --line L` | build open; `unallocate` on a trackable line needs `--output`. `auto-allocate` is refused while any stock it could draw on is not OK, as the server would also take Attention, Damaged and Returned stock |
 | `build set <ref> [--title] [--target] [--priority] [--destination]` | build not closed |
 | `build set-allocation <ref> --allocation PK --quantity N` | within what the item has free and the line needs; not a trackable line |
@@ -315,16 +345,16 @@ policy to say.
 
 There is no delete verb, but InvenTree itself deletes a stock item whose
 quantity reaches zero when the item has `delete_on_deplete` set (unless
-it is on a sales order or has items installed). Its test results and
-attachments go with it, and its tracking history is no longer attached
-to anything.
+it is on a sales order or has items installed). Its notes, test results
+and attachments go with it, and its history can no longer be read from
+the item.
 
-So `stock remove`, `count`, `serialise` and `to complete` on a consume
-order refuse a change that would do that. Either pass `--allow-delete`, or first run `stock set <ref>
+So `stock remove`, `count` and `serialise` refuse a change that would do
+that. Either pass `--allow-delete`, or first run `stock set <ref>
 --keep-when-empty` and the item stays at zero with its history. With
 `--allow-delete --apply`, the write log also gets the item's history,
-test results and attachment list as they stood, though that cannot put
-the item back.
+notes, test results and attachment list as they stood, though that cannot
+put the item back.
 
 ## What it does not do
 
@@ -365,7 +395,10 @@ sys.exit(main(policy=Site()))
 ```
 
 `check` is called for every write, dry run or not, before anything is
-printed. `event` is `<noun>.<verb>`. It also receives `client`, `args`
+printed. The one exception is the note that `stock create` and `build
+create` send after the record: the policy has seen the create, with the
+text in `args.notes`. A `set-notes` payload holds the note as HTML in
+`content`. `event` is `<noun>.<verb>`. It also receives `client`, `args`
 (the parsed command line), `method`, `url` and `payload`, and these
 records where the verb has resolved them:
 

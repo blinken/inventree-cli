@@ -218,8 +218,8 @@ def responsible(c: Client, name: str | None) -> dict:
 
 
 def my_owner(c: Client) -> dict:
-    """The owner record of the user the token belongs to. The server
-    requires a responsible owner on new purchase and build orders."""
+    """The owner record of the user the token belongs to. The server can be
+    set to require a responsible owner on new purchase and build orders."""
     me = c.get("user/me/")
     owners = [o for o in c.list("user/owner/", limit=200)
               if o.get("owner_model") == "user" and o.get("owner_id") == me.get("pk")]

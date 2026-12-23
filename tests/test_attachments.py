@@ -11,60 +11,60 @@ from inventree_cli.testing import FakeClient, run
 
 from test_client_write import client
 
-PART = {"pk": 5, "name": "WIDGET-A"}
+PART = {"pk": 405, "name": "WIDGET-A"}
 
 
 @pytest.mark.parametrize("noun, url, record, model, header", [
-    ("part", "part/5/", PART, "part", "part 5 WIDGET-A"),
-    ("stock", "stock/5/", {"pk": 5, "serial": "S1", "part_detail": {"name": "WIDGET-A"}},
+    ("part", "part/405/", PART, "part", "part 405 WIDGET-A"),
+    ("stock", "stock/405/", {"pk": 405, "serial": "Q395", "part_detail": {"name": "WIDGET-A"}},
      "stockitem", None),
-    ("company", "company/5/", {"pk": 5, "name": "Acme"}, "company", "company 5 Acme"),
-    ("po", "order/po/5/", {"pk": 5, "reference": "PO-0005", "supplier_name": "Acme",
+    ("company", "company/405/", {"pk": 405, "name": "Acme"}, "company", "company 405 Acme"),
+    ("po", "order/po/405/", {"pk": 405, "reference": "PO-0008", "supplier_name": "Acme",
                            "status_text": "Placed"}, "purchaseorder",
-     "PO PO-0005 (Acme, Placed)"),
-    ("so", "order/so/5/", {"pk": 5, "reference": "SO-0005"}, "salesorder", "SO SO-0005"),
-    ("ro", "order/ro/5/", {"pk": 5, "reference": "RMA-0005"}, "returnorder", "RO RMA-0005"),
-    ("build", "build/5/", {"pk": 5, "reference": "BO-0005"}, "build", "build BO-0005"),
+     "PO PO-0008 (Acme, Placed)"),
+    ("so", "order/so/405/", {"pk": 405, "reference": "SO-0015"}, "salesorder", "SO SO-0015"),
+    ("ro", "order/ro/405/", {"pk": 405, "reference": "RMA-0015"}, "returnorder", "RO RMA-0015"),
+    ("build", "build/405/", {"pk": 405, "reference": "BO-0018"}, "build", "build BO-0018"),
 ])
 def test_each_noun_lists_its_own_attachments(noun, url, record, model, header, capsys):
     c = FakeClient(**{url: record})
-    run(c, noun, "attachments", "pk:5")
-    assert c.lists == [("attachment/", {"model_type": model, "model_id": 5})]
+    run(c, noun, "attachments", "pk:405")
+    assert c.lists == [("attachment/", {"model_type": model, "model_id": 405})]
     if header:
         assert capsys.readouterr().out.splitlines()[0] == header
 
 
 def test_the_listing_shows_files_and_links(capsys):
-    c = FakeClient(**{"part/5/": PART, "attachment/": [
-        {"pk": 1, "filename": "drawing.pdf", "file_size": 2048, "upload_date": "2026-12-01",
+    c = FakeClient(**{"part/405/": PART, "attachment/": [
+        {"pk": 151, "filename": "drawing.pdf", "file_size": 2048, "upload_date": "2003-07-02",
          "comment": "rev B"},
-        {"pk": 2, "filename": None, "link": "https://inventree.example/doc",
-         "upload_date": "2026-12-02", "comment": ""}]})
-    run(c, "part", "attachments", "pk:5")
+        {"pk": 152, "filename": None, "link": "https://inventree.example/doc",
+         "upload_date": "2003-07-05", "comment": ""}]})
+    run(c, "part", "attachments", "pk:405")
     assert [line.split() for line in capsys.readouterr().out.splitlines()[-2:]] == [
-        ["1", "drawing.pdf", "2048", "2026-12-01", "rev", "B"],
-        ["2", "https://inventree.example/doc", "2026-12-02"]]
+        ["151", "drawing.pdf", "2048", "2003-07-02", "rev", "B"],
+        ["152", "https://inventree.example/doc", "2003-07-05"]]
 
 
 def test_a_file_is_attached_to_a_part(tmp_path):
     f = tmp_path / "drawing.pdf"
     f.write_bytes(b"%PDF")
-    assert sent("part", "attach", "pk:5", str(f), "--comment", "rev B",
-                data={"part/5/": PART}) == (
+    assert sent("part", "attach", "pk:405", str(f), "--comment", "rev B",
+                data={"part/405/": PART}) == (
         "part.attach", "POST", "attachment/",
-        {"model_type": "part", "model_id": 5, "comment": "rev B"})
+        {"model_type": "part", "model_id": 405, "comment": "rev B"})
 
 
 def attachment(**over):
-    return {"pk": 9, "model_type": "part", "model_id": 5, "filename": "drawing.pdf",
-            "attachment": "/media/attachments/part/5/drawing.pdf", **over}
+    return {"pk": 159, "model_type": "part", "model_id": 405, "filename": "drawing.pdf",
+            "attachment": "/media/attachments/part/405/drawing.pdf", **over}
 
 
 def test_saving_an_attachment_writes_nothing_without_apply(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    run(FakeClient(**{"attachment/9/": attachment()}), "attachment", "get", "9")
+    run(FakeClient(**{"attachment/159/": attachment()}), "attachment", "get", "159")
     assert capsys.readouterr().out == (
-        "attachment 9 on part 5: drawing.pdf -> drawing.pdf\n"
+        "attachment 159 on part 405: drawing.pdf -> drawing.pdf\n"
         "dry run; re-run with --apply to write the file\n")
     assert list(tmp_path.iterdir()) == []
 
@@ -75,34 +75,35 @@ def test_apply_downloads_the_file(tmp_path, capsys):
             self.saved = (url, destination)
 
     out = tmp_path / "copy.pdf"
-    c = Saving(**{"attachment/9/": attachment()})
+    c = Saving(**{"attachment/159/": attachment()})
     c.apply = True
-    run(c, "attachment", "get", "9", "-o", str(out), "--apply")
-    assert c.saved == ("/media/attachments/part/5/drawing.pdf", out)
+    run(c, "attachment", "get", "159", "-o", str(out), "--apply")
+    assert c.saved == ("/media/attachments/part/405/drawing.pdf", out)
 
 
 @pytest.mark.parametrize("record, message", [
-    (None, "attachment pk 9 not found"),
+    (None, "attachment pk 159 not found"),
     (attachment(attachment=None, link="https://inventree.example/doc"),
-     "attachment 9 is a link, not a file: https://inventree.example/doc"),
+     "attachment 159 is a link, not a file: https://inventree.example/doc"),
 ])
 def test_what_cannot_be_saved(record, message):
-    assert refusal("attachment", "get", "9", data={"attachment/9/": record}) == message
+    assert refusal("attachment", "get", "159", data={"attachment/159/": record}) == message
 
 
 def test_an_existing_file_is_not_overwritten(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     Path("drawing.pdf").write_text("mine")
-    assert refusal("attachment", "get", "9", data={"attachment/9/": attachment()}) == \
+    assert refusal("attachment", "get", "159", data={"attachment/159/": attachment()}) == \
         "drawing.pdf exists; name another file with -o"
 
 
 @pytest.mark.parametrize("name, saved_as", [
-    ("../../.bashrc", "bashrc"), (".envrc", "envrc"), ("", "attachment-9"), ("..", "attachment-9"),
+    ("../../.bashrc", "bashrc"), (".envrc", "envrc"), ("", "attachment-159"),
+    ("..", "attachment-159"),
 ])
 def test_the_server_cannot_choose_where_a_file_lands(name, saved_as, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    run(FakeClient(**{"attachment/9/": attachment(filename=name)}), "attachment", "get", "9")
+    run(FakeClient(**{"attachment/159/": attachment(filename=name)}), "attachment", "get", "159")
     assert capsys.readouterr().out.splitlines()[0].endswith(f"-> {saved_as}")
 
 

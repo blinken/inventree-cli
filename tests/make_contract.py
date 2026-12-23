@@ -1,8 +1,8 @@
-"""Rebuild api_511.json from InvenTree's published schema (needs PyYAML):
+"""Rebuild api_570.json from InvenTree's published schema (needs PyYAML):
 
     python tests/make_contract.py api.yaml
 
-from https://raw.githubusercontent.com/inventree/schema/main/export/511/api.yaml
+from https://raw.githubusercontent.com/inventree/schema/main/export/570/api.yaml
 """
 
 import json
@@ -10,8 +10,8 @@ import re
 import sys
 from pathlib import Path
 
-PREFIXES = ("attachment", "barcode", "bom", "build", "company", "data-output",
-            "generic", "label", "order", "parameter", "part", "project-code",
+PREFIXES = ("attachment", "audit", "background-task", "barcode", "bom", "build", "company", "data-output",
+            "generic", "label", "note", "order", "parameter", "part", "pricing", "project-code",
             "report", "stock", "tag", "units", "user/me", "user/owner")
 
 
@@ -52,7 +52,7 @@ def main(schema_file):
                 body = content.get("application/json") or next(iter(content.values()), None)
                 contract[f"{method.upper()} {url}"] = (
                     fields(body["schema"]) if body else {})
-    out = Path(__file__).with_name("api_511.json")
+    out = Path(__file__).with_name("api_570.json")
     out.write_text(json.dumps(contract, sort_keys=True, separators=(",", ":"))
                    .replace('},"', '},\n"').replace('],"', '],\n"') + "\n")
     print(f"{len(contract)} operations -> {out.name}")

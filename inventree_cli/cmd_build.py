@@ -181,7 +181,8 @@ def list_(c, a):
 
 def set_notes(c, a):
     b = resolve.build(c, a.ref)
-    common_steps.set_notes(c, a, f"build/{b['pk']}/", f"build {b['reference']}", {"build": b})
+    common_steps.set_notes(c, a, "build.build", b["pk"], f"build {b['reference']}",
+                           {"build": b})
 
 
 def create(c, a):
@@ -195,18 +196,23 @@ def create(c, a):
             raise CliError("could not determine next build reference; give --reference")
     if c.list("build/", limit=5, reference=ref):
         raise CliError(f"build reference {ref} already exists")
-    # The server requires a responsible owner; it is the user the
+    # The server can be set to require a responsible owner; it is the user the
     # token belongs to, as for an order raised in the web UI.
     payload = {"part": part["pk"], "reference": ref, "quantity": a.quantity,
-               "title": a.title, "notes": notes,
+               "title": a.title,
                "responsible": resolve.my_owner(c)["pk"]}
     if a.target:
         payload["target_date"] = a.target
     if a.project_code:
         payload["project_code"] = int(a.project_code)
-    c.write("POST", "build/", payload,
-            target=f"new build {ref}: {a.quantity:g} x {part.get('full_name') or part.get('name')}",
-            context={"part": part})
+    if notes:
+        common_steps.check_new_note(c, notes)
+    resp = c.write("POST", "build/", payload,
+                   target=f"new build {ref}: {a.quantity:g} x "
+                          f"{part.get('full_name') or part.get('name')}",
+                   context={"part": part})
+    if notes:
+        common_steps.add_note(c, "build.build", resp, notes, "build", "build set-notes")
 
 
 def issue(c, a):
@@ -260,7 +266,8 @@ def finish(c, a):
             {"accept_unallocated": False, "accept_overallocated": "reject",
              "accept_incomplete": False},
             target=f"{_label(b)} -> Complete; allocated stock is consumed",
-            record_url=f"build/{b['pk']}/")
+            record_url=f"build/{b['pk']}/",
+            done=lambda: c.get(f"build/{b['pk']}/").get("status") == 40)
 
 
 def lines(c, a):
@@ -343,8 +350,11 @@ def unallocate(c, a):
 def show(c, a):
     b = resolve.build(c, a.ref)
     part = c.get_or_none(f"part/{b['part']}/") or {}
-    outputs = c.list("stock/", limit=500, build=b["pk"], part_detail="true",
-                     ordering="serial")
+    # the server cannot order by serial
+    outputs = sorted(c.list("stock/", limit=500, build=b["pk"], part_detail="true",
+                            location_detail="true"),
+                     key=lambda r: (len(r.get("serial") or ""), r.get("serial") or ""))
+    b = {**b, "notes": common_steps.notes_text(c, "build.build", b["pk"])}
     if a.json:
         return emit_json({**b, "part_detail": part, "outputs": outputs})
     kv(b, [("pk", "pk"), ("reference", "reference"),
@@ -369,7 +379,10 @@ def allocate(c, a):
     item = resolve.stock(c, a.stock)
     output = resolve.stock(c, a.output) if a.output else None
     bom = c.get_or_none(f"bom/{line['bom_item']}/") or {}
-    quantity = validate.check_build_allocate(b, line, item, a.quantity, output, bom)
+    variant = bool(line.get("allow_variants")) and item.get("part") != line.get("part") \
+        and common_steps.is_variant(c, item["part"], line["part"])
+    quantity = validate.check_build_allocate(b, line, item, a.quantity, output, bom,
+                                             variant=variant)
     entry = {"build_line": line["pk"], "stock_item": item["pk"], "quantity": quantity}
     if output:
         entry["output"] = output["pk"]

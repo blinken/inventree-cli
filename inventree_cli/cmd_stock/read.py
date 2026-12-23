@@ -38,6 +38,7 @@ def show(c, a):
     item = resolve.stock(c, a.ref)
     atts = c.list("attachment/", limit=100, model_type="stockitem",
                   model_id=item["pk"])
+    item["notes"] = common_steps.notes_text(c, "stock.stockitem", item["pk"])
     if a.json:
         item["attachments"] = atts
         return emit_json(item)
@@ -77,6 +78,8 @@ def list_(c, a):
     if a.allocated:
         params["allocated"] = "true"
     if a.expired:
+        setting = c.get_or_none("settings/global/STOCK_ENABLE_EXPIRY/") or {}
+        validate.check_expiry_enabled(setting.get("value"))
         params["expired"] = "true"
     if a.expiry_before:
         params["expiry_before"] = validate.parse_date(a.expiry_before).isoformat()
@@ -90,7 +93,7 @@ def list_(c, a):
     elif not a.all:
         params["in_stock"] = "true"
     rows = c.list("stock/", limit=a.limit, part_detail="true",
-                  location_detail="true", ordering="-pk", **params)
+                  location_detail="true", ordering="-creation_date", **params)
     if a.serial_prefix:
         rows = [r for r in rows if (r.get("serial") or "").startswith(a.serial_prefix)]
     emit_json(rows) if a.json else table(rows, COLS, a.wide)
@@ -113,17 +116,39 @@ def tests(c, a):
                  ("notes", "notes", 60)], a.wide)
 
 
+def _delta(value):
+    """A reference to another record arrives as {model_type, pk, str}."""
+    if isinstance(value, dict) and "model_type" in value:
+        return value.get("str") or value.get("pk")
+    return value
+
+
+def _changes(entry: dict) -> str:
+    """Fields that changed arrive as `changes`, [old, new]; `deltas` holds
+    only what an event recorded besides. A new record lists every field as
+    changed, which says nothing."""
+    # action 0 is a create; its label is in the user's language
+    changed = {} if entry.get("action") == 0 else entry.get("changes") or {}
+    blank = lambda v: "-" if v in (None, "", "None") else v
+    parts = [f"{k} {blank(v[0])}->{blank(v[1])}" for k, v in changed.items()
+             if isinstance(v, list) and len(v) == 2]
+    parts += [f"{k}={_delta(v)}" for k, v in (entry.get("deltas") or {}).items()
+              if k not in changed]
+    return ", ".join(parts)
+
+
 def history(c, a):
     item = resolve.stock(c, a.ref)
-    rows = c.list("stock/track/", limit=a.limit, item=item["pk"], user_detail="true")
+    rows = common_steps.audit_entries(c, item["pk"], a.limit)
     if a.json:
         return emit_json(rows)
     print(label_of(item))
-    table(rows, [("pk", "pk", 6), ("date", lambda r: (r.get("date") or "")[:16]),
-                 ("event", "label", 40),
-                 ("user", lambda r: (r.get("user_detail") or {}).get("username")),
-                 ("changes", lambda r: ", ".join(
-                     f"{k}={v}" for k, v in (r.get("deltas") or {}).items()), 60),
+    table(rows, [("pk", "pk", 6), ("date", lambda r: (r.get("timestamp") or "")[:16]),
+                 # a plain edit, a status change among them, has no event
+                 ("event", lambda r: r.get("event_label") or r.get("action_label"), 40),
+                 ("user", lambda r: (r.get("actor_detail") or {}).get("username")
+                  or r.get("actor_username")),
+                 ("changes", _changes, 60),
                  ("notes", "notes", 60)], a.wide)
 
 

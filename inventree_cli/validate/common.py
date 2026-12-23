@@ -1,6 +1,7 @@
 """Shared checks: statuses, dates, text, files and locations."""
 
 import datetime as dt
+import html
 import re
 from pathlib import Path
 
@@ -58,6 +59,13 @@ def not_future(d: dt.date, what: str, today: dt.date | None = None):
         raise CliError(f"{what} {d.isoformat()} is in the future")
 
 
+def check_expiry_enabled(value):
+    """With expiry off the server ignores the filter and returns all stock."""
+    if str(value).lower() == "false":
+        raise CliError("stock expiry is turned off on this server (STOCK_ENABLE_EXPIRY), "
+                       "so it cannot list expired stock")
+
+
 def batch_text(batch: str | None, lot: str | None) -> str:
     """The text for a stock item's batch field, or "" when neither is
     given. --batch is the site's own code and --lot the maker's marking.
@@ -71,15 +79,51 @@ def batch_text(batch: str | None, lot: str | None) -> str:
     return code
 
 
+# The note an action records in history, as the server limits it.
+HISTORY_NOTE_LIMIT = 512
+
+
+def check_history_note(text: str | None):
+    if len(text or "") > HISTORY_NOTE_LIMIT:
+        raise CliError(f"notes are longer than {HISTORY_NOTE_LIMIT} characters, the most "
+                       "the server records in history")
+
+
+# A note is HTML, which the server cleans and limits to this length.
+NOTE_LIMIT = 50000
+
+_BREAK = re.compile(r"<br\s*/?>|(?:</(?:p|div|li|h[1-6]|tr|pre|blockquote)>)+", re.I)
+
+
+def note_html(text: str) -> str:
+    """Plain text as a note is stored: a paragraph per line."""
+    return "".join(f"<p>{html.escape(line, quote=False)}</p>" for line in text.split("\n"))
+
+
+def note_text(content: str | None) -> str:
+    """A stored note as plain text, for showing and comparing."""
+    s = re.sub(r">\s*\n\s*<", "><", content or "")
+    s = re.sub(r"<[^>]*>", "", _BREAK.sub("\n", s))
+    return html.unescape(s).replace("\xa0", " ").strip()
+
+
 def check_notes(current: str | None, new: str) -> str | None:
-    """Replacement text for a stock item's notes field. Returns None when
-    the text is unchanged (no-op)."""
-    text = (new or "").strip()
+    """Replacement content for a record's note, given what it holds now.
+    Returns None when the text is unchanged (no-op)."""
+    text = (new or "").replace("\r\n", "\n").strip()
     if not text:
         raise CliError("notes are empty; a note is replaced, never cleared, by this tool")
-    if text == (current or "").strip():
+    if text == note_text(current):
         return None
-    return text
+    if re.search(r"expression\s*\(", text, re.I):
+        raise CliError("the server removes 'expression(' from a note; reword it")
+    if "<img" in (current or "").lower():
+        raise CliError("the note holds an image, which the server deletes once the note "
+                       "no longer shows it; edit the note in the web UI")
+    content = note_html(text)
+    if len(content) > NOTE_LIMIT:
+        raise CliError(f"the note is longer than {NOTE_LIMIT} characters as stored")
+    return content
 
 
 def check_barcode_link(record: dict, label: str, model: str, found: dict | None) -> bool:
@@ -151,7 +195,7 @@ def custom_stock_states(classes: dict | None) -> dict[str, int]:
 
 
 READABLE = ("part/", "stock/", "order/", "build/", "company/", "bom/", "parameter/",
-            "project-code/", "generic/status/", "units/")
+            "pricing/", "note/", "project-code/", "generic/status/", "units/")
 
 
 def check_read_path(path: str) -> str:

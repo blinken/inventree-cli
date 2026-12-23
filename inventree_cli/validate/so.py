@@ -44,7 +44,8 @@ def check_so_set(so: dict, description: str | None, target: str | None,
     return payload or None
 
 
-def check_shipment_notes(so: dict, shipment: dict, notes: str) -> str | None:
+def check_shipment_notes(so: dict, shipment: dict, current: str | None,
+                         notes: str) -> str | None:
     """Replacement text for a shipment's notes. Paperwork printed from
     the note is produced after the shipment is sent, so the note stays
     editable until the order is complete."""
@@ -55,8 +56,7 @@ def check_shipment_notes(so: dict, shipment: dict, notes: str) -> str | None:
         raise CliError(f"{so.get('reference')} is "
                        f"{SO_STATUS.get(so.get('status'), so.get('status'))}; "
                        "its shipment notes are fixed")
-    text = check_notes(shipment.get("notes"), notes)
-    return text
+    return check_notes(current, notes)
 
 
 def check_so_create(customer: dict, target: str | None,
@@ -336,7 +336,7 @@ def check_shipment_check(so: dict, shipment: dict, user: dict,
 
 
 def summarise_allocations(allocations: list[dict]) -> str:
-    """'31 OK, 4 Damaged' from the stock items on a shipment."""
+    """'7 OK, 2 Damaged' from the stock items on a shipment."""
     counts: dict[str, int] = {}
     for a in allocations:
         text = str(_status_text((a.get("item_detail") or {}).get("status")))

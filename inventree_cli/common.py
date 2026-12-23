@@ -1,12 +1,11 @@
 """Command steps that several nouns share."""
 
 import subprocess
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import CliError, resolve, validate
+from . import ApiError, CliError, resolve, validate
 from .output import emit_json, table
 
 
@@ -47,18 +46,95 @@ def describe(kind: str, record: dict) -> str:
     return f"{kind} {what} (pk {record['pk']})" if what else f"{kind} pk {record['pk']}"
 
 
-def set_notes(c, a, url: str, label: str, context: dict):
-    """Replace a record's notes. The record is read from its own URL: the
-    server leaves notes out of a list, which is how most references are
-    resolved (read from 1.4.1 source 2026-12-22)."""
-    current = c.get(url).get("notes")
-    text = validate.check_notes(current, a.notes)
-    if text is None:
+def note_of(c, model_type: str, pk: int) -> dict | None:
+    """A record's note: its primary one, or the first where none is marked.
+    Since InvenTree 1.7 notes are records of their own, and `model_type` is
+    the server's "app.model" name."""
+    # without template=false the server also returns templates for the type
+    rows = c.list("note/", limit=100, model_type=model_type, model_id=pk,
+                  template="false")
+    mine = [n for n in rows if n.get("model_id") == pk]
+    return next((n for n in mine if n.get("primary")), mine[0] if mine else None)
+
+
+def notes_text(c, model_type: str, pk: int) -> str:
+    return validate.note_text((note_of(c, model_type, pk) or {}).get("content"))
+
+
+def write_note(c, note: dict | None, model_type: str, pk, content: str, **kw):
+    """Replace a record's note, or give it its first one."""
+    if note:
+        url = f"note/{note['pk']}/"
+        return c.write("PATCH", url, {"content": content}, record_url=url, **kw)
+    return c.write("POST", "note/", {"model_type": model_type, "model_id": pk,
+                                     "title": "Note", "content": content}, **kw)
+
+
+def set_notes(c, a, model_type: str, pk: int, label: str, context: dict):
+    """Replace a record's note."""
+    note = note_of(c, model_type, pk)
+    current = (note or {}).get("content")
+    content = validate.check_notes(current, a.notes)
+    if content is None:
         print(f"no change: {label} notes already read as given")
         return
-    print(f"current: {current or ''}")
-    c.write("PATCH", url, {"notes": text}, target=f"{label}: notes replaced",
-            record_url=url, context=context)
+    print(f"current: {validate.note_text(current)}")
+    write_note(c, note, model_type, pk, content, target=f"{label}: notes replaced",
+               context=context)
+
+
+def check_new_note(c, text: str):
+    """Before creating a record that is to carry a note: a text the server
+    would not take, or a server without the note API, would leave the record
+    made and the note lost."""
+    validate.check_notes(None, text)
+    c.list("note/", limit=1)
+
+
+def add_note(c, model_type: str, created, text: str, what: str, verb: str):
+    """The note of records just created, which the server takes as a second
+    request. `created` is the create's response, None on a dry run. The
+    policy saw the create, with the text in its args."""
+    content = validate.check_notes(None, text)
+    if created is None:
+        pks = [f"<pk of the new {what}>"]
+    else:
+        rows = created if isinstance(created, list) else [created]
+        pks = [r["pk"] for r in rows if r.get("pk") is not None]
+        if not pks:
+            raise CliError(f"the {what} was created, but the server did not say which "
+                           f"it is; its notes are not stored. Add them with `{verb}`")
+    for i, pk in enumerate(pks):
+        try:
+            write_note(c, None, model_type, pk, content, target=f"{what} {pk}: notes",
+                       check=False)
+        except ApiError as e:
+            left = ", ".join(str(p) for p in pks[i:])
+            raise ApiError(f"{what} pk {left} created, but the notes are not stored "
+                           f"({e}). Add them with `{verb}`; do not re-run the create")
+
+
+def is_variant(c, part: int, of: int) -> bool:
+    """Whether a part is another or a variant under it, at any depth."""
+    seen = set()
+    while part and part not in seen:
+        if part == of:
+            return True
+        seen.add(part)
+        part = c.get(f"part/{part}/").get("variant_of")
+    return False
+
+
+def audit_entries(c, pk: int, limit: int) -> list[dict]:
+    """A stock item's history, without the entries of records under it."""
+    return c.list("audit/", limit=limit, model_type="stock.stockitem", model_id=pk,
+                  include_children="false")
+
+
+def split_from(c, pk: int) -> list[dict]:
+    """The stock items split from one. The answer is filtered again here:
+    a server ignores a filter it does not know and returns all stock."""
+    return [r for r in c.list("stock/", limit=1000, parent=pk) if r.get("parent") == pk]
 
 
 def notes_parser(s, flags):
@@ -73,12 +149,14 @@ def deletion(c, a, item: dict, resulting: float) -> dict:
     if not validate.check_deletion(item, resulting, a.allow_delete):
         return {}
     pk = item["pk"]
-    print(f"warning: this deletes stock pk {pk}; its history, test results and "
-          "attachments are removed")
+    print(f"warning: this deletes stock pk {pk}; its notes, test results and "
+          "attachments are removed, and `stock history` can no longer read it")
     if not c.apply:
         return {}
     return {"snapshot": {
-        "history": c.list("stock/track/", limit=1000, item=pk),
+        "history": audit_entries(c, pk, 1000),
+        "notes": c.list("note/", limit=100, model_type="stock.stockitem", model_id=pk,
+                        template="false"),
         "tests": c.list("stock/test/", limit=1000, stock_item=pk),
         "attachments": c.list("attachment/", limit=200, model_type="stockitem",
                               model_id=pk)}}
@@ -192,15 +270,14 @@ def pdf(c, a, model_type: str, pk: int, template: str, label: str, stem: str,
 
 
 def fetch_output(c, resp: dict, out: Path, what: str):
-    """Wait for the server to render a label or report, and save it."""
-    for _ in range(30):
-        if resp.get("complete") or resp.get("output"):
-            break
-        time.sleep(1)
+    """Save a label or report. write() has waited for the server to render
+    it; its answer may still be the one from before the wait."""
+    if not resp.get("output"):
         resp = c.get(f"data-output/{resp['pk']}/")
     if not resp.get("output"):
+        unfinished = "the server has not finished it, so check before printing again"
         raise CliError(f"{what} output {resp.get('pk')} has no file: "
-                       f"{resp.get('errors') or 'not complete after 30 s'}")
+                       f"{resp.get('errors') or unfinished}")
     c.download(resp["output"], out)
     print(f"wrote {out}")
 

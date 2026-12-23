@@ -219,7 +219,7 @@ def receive(c, a):
                    f"stock pk {item['pk']} into {loc.get('pathstring') or loc.get('name')}, "
                    f"status {a.status.strip().lower()}",
             record_url=f"stock/{item['pk']}/",
-            created=lambda: c.list("stock/", limit=1000, ancestor=item["pk"]),
+            created=lambda: common.split_from(c, item["pk"]),
             context={"ro": ro, "line": line, "item": item, "location": loc})
 
 
@@ -231,7 +231,7 @@ def pdf(c, a):
 
 def set_notes(c, a):
     ro = resolve.ro(c, a.ref)
-    common.set_notes(c, a, f"order/ro/{ro['pk']}/", f"RO {ro['reference']}", {"ro": ro})
+    common.set_notes(c, a, "order.returnorder", ro["pk"], f"RO {ro['reference']}", {"ro": ro})
 
 
 def attachments(c, a):

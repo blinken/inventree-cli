@@ -1,4 +1,4 @@
-"""Transfer orders. The server checks little of this itself (1.4.1
+"""Transfer orders. The server checks little of this itself (1.7.7
 source, 2026-12-22), so the checks here are the guard."""
 
 from .. import CliError
@@ -42,10 +42,18 @@ def check_to_issue(order: dict, lines: list[dict]):
         raise CliError(f"transfer order {order.get('reference')} has no lines")
 
 
+def check_to_server(api_version: int):
+    """Before API 570 an item's allocated figure may leave out what other
+    transfer orders hold, which the checks here rely on."""
+    if api_version < 570:
+        raise CliError(f"the server is API {api_version}; allocating and completing a "
+                       "transfer order need API 570 or later. Use the web UI")
+
+
 def check_to_item(order: dict, item: dict, quantity: float, *, right_part: bool,
-                  in_source: bool, claimed: float):
-    """One stock item onto a line. `claimed` is what open transfer orders
-    already hold of it, which the item's own allocated figure leaves out."""
+                  in_source: bool):
+    """One stock item onto a line. The item's allocated figure includes what
+    open transfer orders hold of it."""
     name = f"stock pk {item.get('pk')}"
     if not right_part:
         raise CliError(f"{name} is not the line's part or a variant of it")
@@ -58,7 +66,7 @@ def check_to_item(order: dict, item: dict, quantity: float, *, right_part: bool,
             _serialised_consume(name)
         if quantity != 1:
             raise CliError(f"{name} is serialised; its quantity is 1")
-    free = exact(exact(item.get("quantity")) - exact(item.get("allocated")) - claimed)
+    free = exact(exact(item.get("quantity")) - exact(item.get("allocated")))
     if quantity <= 0:
         raise CliError("quantity must be positive")
     if exact(quantity) > free:
@@ -66,8 +74,8 @@ def check_to_item(order: dict, item: dict, quantity: float, *, right_part: bool,
 
 
 def _serialised_consume(name: str):
-    raise CliError(f"{name} is serialised: the server would leave it in stock and still "
-                   "mark it consumed. Use `stock remove` in the web UI")
+    raise CliError(f"{name} is serialised, and the server fails to consume a serialised "
+                   "item on a transfer order. Remove it in the web UI")
 
 
 def check_to_line_room(order: dict, line: dict, total: float):
@@ -105,10 +113,12 @@ def check_to_completing_item(order: dict, item: dict, needed: float):
         raise CliError(f"{name} is no longer in stock")
     if order.get("consume") and item.get("serial"):
         _serialised_consume(name)
-    free = exact(exact(item.get("quantity")) - exact(item.get("allocated")))
-    if exact(needed) > free:
-        raise CliError(f"{name} has {max(free, 0):g} free; {order.get('reference')} "
-                       f"holds {needed:g}")
+    # the item's allocated figure includes what this order holds
+    held = exact(item.get("quantity"))
+    claimed = max(exact(item.get("allocated")), exact(needed))
+    if claimed > held:
+        raise CliError(f"{name} holds {held:g} with {claimed:g} allocated; "
+                       f"{order.get('reference')} takes {needed:g}")
 
 
 def check_enabled(value, key: str, what: str):

@@ -91,6 +91,10 @@ def check_stock_split(item: dict, quantity: float):
     if quantity >= held:
         raise CliError(f"stock pk {item.get('pk')} holds {held:g}; a split moves "
                        "less than the whole quantity")
+    free = exact(held - _allocated(item))
+    if exact(quantity) > free:
+        raise CliError(f"stock pk {item.get('pk')} has {max(free, 0):g} free "
+                       f"({_allocated(item):g} allocated); cannot split off {quantity:g}")
 
 
 def check_stock_move(item: dict, location: dict) -> bool:
@@ -137,7 +141,7 @@ def check_held(item: dict):
 
 def _check_bulk(item: dict, quantity: float):
     if item.get("serial"):
-        # The server answers success and changes nothing (1.4.1 source,
+        # The server answers success and changes nothing (1.7.7 source,
         # 2026-12-22).
         raise CliError(f"stock pk {item.get('pk')} is serialised; its quantity "
                        "cannot be changed")
@@ -200,8 +204,9 @@ def check_serialise(item: dict, part: dict, serials: list[str]) -> float:
 
 def would_delete(item: dict, resulting: float) -> bool:
     """Whether the server deletes the item when its quantity falls to
-    `resulting` (1.4.1 source, 2026-12-22). A field the record does not
-    carry is read the cautious way."""
+    `resulting` (1.7.7 source, 2026-12-22). A field the record does not
+    carry is read the cautious way, and so are the other things that make
+    the server keep an item, such as a return order line."""
     return (exact(resulting) <= 0 and bool(item.get("delete_on_deplete", True))
             and not item.get("sales_order") and not item.get("installed_items"))
 
@@ -215,9 +220,9 @@ def check_deletion(item: dict, resulting: float, allow_delete: bool) -> bool:
         pk = item.get("pk")
         raise CliError(
             f"stock pk {pk} has delete_on_deplete set: taking it to zero makes the "
-            "server delete it, and its history, test results and attachments are "
-            "removed with it. Either:\n"
-            "  1. re-run with --allow-delete, to delete the item and its history; or\n"
+            "server delete it, and its notes, test results and attachments are removed "
+            "with it. Its history can then no longer be read from the item. Either:\n"
+            "  1. re-run with --allow-delete, to delete the item and lose those; or\n"
             f"  2. first run `stock set pk:{pk} --keep-when-empty --apply`, then "
             "re-run: the item stays at zero with its history.")
     return True

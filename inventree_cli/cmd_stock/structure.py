@@ -1,5 +1,6 @@
 """Where stock is, and what it is part of."""
 
+from .. import common as common_steps
 from .. import resolve, validate
 from .shared import label_of
 
@@ -63,13 +64,21 @@ def move(c, a):
                          for i in moving],
                "location": loc["pk"], "notes": a.notes}
     target = "; ".join(
-        f"{label_of(i)}: {float(i['quantity']):g} from "
-        f"{(i.get('location_detail') or {}).get('pathstring')} to {_place(loc)}"
+        f"{label_of(i)}: {float(i['quantity']):g} from {_where(c, i)} to {_place(loc)}"
         for i in moving)
     urls = [f"stock/{i['pk']}/" for i in moving]
     c.write("POST", "stock/transfer/", payload, target=target,
             record_url=urls[0] if len(urls) == 1 else urls,
             context={"items": moving})
+
+
+def _where(c, item: dict) -> str:
+    """Where an item is now. The server leaves the location detail out of a
+    single item unless asked."""
+    if not item.get("location"):
+        return "no location"
+    return _place(item.get("location_detail")
+                  or resolve.location(c, f"pk:{item['location']}"))
 
 
 def install(c, a):
@@ -81,7 +90,7 @@ def install(c, a):
             {"stock_item": child["pk"], "quantity": int(a.quantity), "note": a.notes},
             target=f"{label_of(parent)}: install {a.quantity:g} of {label_of(child)}",
             record_url=[f"stock/{parent['pk']}/", f"stock/{child['pk']}/"],
-            created=lambda: c.list("stock/", limit=1000, ancestor=child["pk"]),
+            created=lambda: common_steps.split_from(c, child["pk"]),
             context={"item": parent, "child": child})
 
 
@@ -119,7 +128,7 @@ def return_(c, a):
     c.write("POST", "stock/return/", payload,
             target=f"{label_of(item)}: {quantity:g} returned to {_place(loc)}",
             record_url=f"stock/{item['pk']}/",
-            created=lambda: c.list("stock/", limit=1000, ancestor=item["pk"]),
+            created=lambda: common_steps.split_from(c, item["pk"]),
             context={"item": item, "location": loc})
 
 

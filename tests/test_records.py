@@ -8,11 +8,11 @@ import requests
 from support import Recorder, refusal, sent
 
 from inventree_cli import ApiError
-from inventree_cli.testing import FakeClient, run
+from inventree_cli.testing import FakeClient, refused, run
 
 from test_client_write import client
 
-PART = {"pk": 5, "name": "WIDGET-A", "barcode_hash": ""}
+PART = {"pk": 405, "name": "WIDGET-A", "barcode_hash": ""}
 
 
 def found(model, pk, plugin="InvenTreeBarcode", **instance):
@@ -20,8 +20,9 @@ def found(model, pk, plugin="InvenTreeBarcode", **instance):
 
 
 def test_a_scan_names_the_record(capsys):
-    run(FakeClient(**{"barcode/": found("stockitem", 42, serial="S100")}), "barcode", "scan", "abc")
-    assert capsys.readouterr().out == "stockitem S100 (pk 42)\n"
+    run(FakeClient(**{"barcode/": found("stockitem", 608, serial="Q380")}),
+        "barcode", "scan", "abc")
+    assert capsys.readouterr().out == "stockitem Q380 (pk 608)\n"
 
 
 def test_a_code_nothing_answers_to():
@@ -29,64 +30,64 @@ def test_a_code_nothing_answers_to():
 
 
 def test_linking_a_barcode():
-    assert sent("barcode", "link", "part", "pk:5", "abc", data={"part/5/": PART}) == (
-        "barcode.link", "POST", "barcode/link/", {"barcode": "abc", "part": 5})
+    assert sent("barcode", "link", "part", "pk:405", "abc", data={"part/405/": PART}) == (
+        "barcode.link", "POST", "barcode/link/", {"barcode": "abc", "part": 405})
 
 
 def test_a_code_from_a_supplier_plugin_can_still_be_linked():
-    data = {"part/5/": PART, "barcode/": found("supplierpart", 9, plugin="DigiKey")}
-    assert sent("barcode", "link", "part", "pk:5", "abc", data=data)[2] == "barcode/link/"
+    data = {"part/405/": PART, "barcode/": found("supplierpart", 536, plugin="DigiKey")}
+    assert sent("barcode", "link", "part", "pk:405", "abc", data=data)[2] == "barcode/link/"
 
 
 @pytest.mark.parametrize("record, scanned, message", [
     ({**PART, "barcode_hash": "0f"}, None,
-     "part WIDGET-A (pk 5) already has a custom barcode, which linking would replace; "
+     "part WIDGET-A (pk 405) already has a custom barcode, which linking would replace; "
      "unlink it in the web UI first"),
-    ({"pk": 5, "name": "WIDGET-A"}, None,
-     "the server does not say whether part WIDGET-A (pk 5) has a barcode; "
+    ({"pk": 405, "name": "WIDGET-A"}, None,
+     "the server does not say whether part WIDGET-A (pk 405) has a barcode; "
      "linking could replace one"),
-    (PART, found("stockitem", 42), "that barcode already identifies stockitem pk 42"),
+    (PART, found("stockitem", 608), "that barcode already identifies stockitem pk 608"),
 ])
 def test_links_that_are_refused(record, scanned, message):
-    assert refusal("barcode", "link", "part", "pk:5", "abc",
-                   data={"part/5/": record, "barcode/": scanned}) == message
+    assert refusal("barcode", "link", "part", "pk:405", "abc",
+                   data={"part/405/": record, "barcode/": scanned}) == message
 
 
 def test_a_code_the_record_already_answers_to_is_not_sent(capsys):
     policy = Recorder()
-    run(FakeClient(policy, **{"part/5/": PART, "barcode/": found("part", 5)}),
-        "barcode", "link", "part", "pk:5", "abc")
+    run(FakeClient(policy, **{"part/405/": PART, "barcode/": found("part", 405)}),
+        "barcode", "link", "part", "pk:405", "abc")
     assert capsys.readouterr().out == \
-        "no change: part WIDGET-A (pk 5) already answers to that barcode\n"
+        "no change: part WIDGET-A (pk 405) already answers to that barcode\n"
     assert policy.seen == []
 
 
 def tagged(tags):
-    return {"part/5/": lambda **params: {**PART, "tags": tags} if params else PART}
+    return {"part/405/": lambda **params: {**PART, "tags": tags} if params else PART}
 
 
 def test_adding_a_tag_keeps_the_others():
-    assert sent("tag", "add", "part", "pk:5", "obsolete", "  Spare  part ",
+    assert sent("tag", "add", "part", "pk:405", "obsolete", "  Spare  part ",
                 data=tagged(["stocked"])) == (
-        "tag.add", "PATCH", "part/5/", {"tags": ["stocked", "obsolete", "Spare part"]})
+        "tag.add", "PATCH", "part/405/", {"tags": ["stocked", "obsolete", "Spare part"]})
 
 
 def test_a_tag_already_there_in_another_case_is_no_change(capsys):
     policy = Recorder()
-    run(FakeClient(policy, **tagged(["Stocked"])), "tag", "add", "part", "pk:5", "stocked")
-    assert capsys.readouterr().out == "no change: part WIDGET-A (pk 5) already has stocked\n"
+    run(FakeClient(policy, **tagged(["Stocked"])), "tag", "add", "part", "pk:405", "stocked")
+    assert capsys.readouterr().out == "no change: part WIDGET-A (pk 405) already has stocked\n"
     assert policy.seen == []
 
 
 def test_unknown_tags_are_never_overwritten():
-    assert refusal("tag", "add", "part", "pk:5", "x", data={"part/5/": PART}) == \
-        ("the server did not return the tags of part WIDGET-A (pk 5); adding one could "
+    assert refusal("tag", "add", "part", "pk:405", "x", data={"part/405/": PART}) == \
+        ("the server did not return the tags of part WIDGET-A (pk 405); adding one could "
          "remove the rest")
 
 
 def test_showing_tags(capsys):
-    run(FakeClient(**tagged(["a", "b"])), "tag", "show", "part", "pk:5")
-    assert capsys.readouterr().out == "part WIDGET-A (pk 5): a, b\n"
+    run(FakeClient(**tagged(["a", "b"])), "tag", "show", "part", "pk:405")
+    assert capsys.readouterr().out == "part WIDGET-A (pk 405): a, b\n"
 
 
 def test_listing_tags_of_one_kind():
@@ -95,33 +96,96 @@ def test_listing_tags_of_one_kind():
     assert c.lists == [("tag/", {"ordering": "name", "model_type": "stockitem"})]
 
 
-ORDER = {"reference": "PO-0005", "pk": 5}
+ORDER = {"reference": "PO-0008", "pk": 405}
 
 
-@pytest.mark.parametrize("noun, url, record, context", [
-    ("part", "part/5/", PART, "part"),
-    ("po", "order/po/5/", ORDER, "po"),
-    ("so", "order/so/5/", {"pk": 5, "reference": "SO-0005"}, "so"),
-    ("ro", "order/ro/5/", {"pk": 5, "reference": "RMA-0005"}, "ro"),
-    ("build", "build/5/", {"pk": 5, "reference": "BO-0005"}, "build"),
+@pytest.mark.parametrize("noun, url, record, context, model", [
+    ("part", "part/405/", PART, "part", "part.part"),
+    ("po", "order/po/405/", ORDER, "po", "order.purchaseorder"),
+    ("so", "order/so/405/", {"pk": 405, "reference": "SO-0015"}, "so", "order.salesorder"),
+    ("ro", "order/ro/405/", {"pk": 405, "reference": "RMA-0015"}, "ro", "order.returnorder"),
+    ("to", "order/transfer-order/405/", {"pk": 405, "reference": "TO-0011"}, "to",
+     "order.transferorder"),
+    ("build", "build/405/", {"pk": 405, "reference": "BO-0018"}, "build", "build.build"),
 ])
-def test_notes_are_replaced(noun, url, record, context):
+def test_a_first_note_is_created(noun, url, record, context, model):
     policy = Recorder()
-    run(FakeClient(policy, **{url: record}), noun, "set-notes", "pk:5", "--notes", "new")
+    c = FakeClient(policy, **{url: record})
+    run(c, noun, "set-notes", "pk:405", "--notes", "new")
     event, given = policy.seen[0]
     assert (event, given["method"], given["url"], given["payload"]) == (
-        f"{noun}.set-notes", "PATCH", url, {"notes": "new"})
+        f"{noun}.set-notes", "POST", "note/",
+        {"model_type": model, "model_id": 405, "title": "Note", "content": "<p>new</p>"})
     assert given[context] == record
+    assert c.lists[-1] == ("note/", {"model_type": model, "model_id": 405,
+                                     "template": "false"})
 
 
-def test_notes_are_compared_with_the_record_not_the_list_it_was_found_in(capsys):
-    """The server leaves notes out of a list."""
-    listed = {"pk": 5, "reference": "BO-0005"}
+def note(pk, content, primary=True, model_id=405):
+    return {"pk": pk, "model_id": model_id, "primary": primary, "content": content}
+
+
+BUILD = {"pk": 405, "reference": "BO-0018"}
+
+
+def test_the_primary_note_is_the_one_replaced(capsys):
+    rows = [note(121, "<p>template</p>", model_id=None), note(122, "<p>side</p>", False),
+            note(123, "<p>old</p>")]
+    assert sent("build", "set-notes", "pk:405", "--notes", "new",
+                data={"build/405/": BUILD, "note/": rows}) == (
+        "build.set-notes", "PATCH", "note/123/", {"content": "<p>new</p>"})
+    assert capsys.readouterr().out.splitlines()[0] == "current: old"
+
+
+def test_a_note_that_already_reads_so_is_not_sent(capsys):
     policy = Recorder()
-    run(FakeClient(policy, **{"build/": [listed], "build/5/": {**listed, "notes": "same"}}),
-        "build", "set-notes", "BO-0005", "--notes", "same")
-    assert capsys.readouterr().out == "no change: build BO-0005 notes already read as given\n"
+    run(FakeClient(policy, **{"build/405/": BUILD, "note/": [note(123, "<p>same</p>")]}),
+        "build", "set-notes", "pk:405", "--notes", "same")
+    assert capsys.readouterr().out == "no change: build BO-0018 notes already read as given\n"
     assert policy.seen == []
+
+
+BOARD = {"pk": 401, "name": "WIDGET", "full_name": "WIDGET", "active": True,
+         "assembly": True, "trackable": False}
+
+
+def test_notes_given_to_a_new_build_are_a_second_request(capsys):
+    policy = Recorder()
+    run(FakeClient(policy, **{"part/401/": BOARD, "user/me/": {"pk": 1, "username": "tester"}}),
+        "build", "create", "--part", "pk:401", "--quantity", "1", "--notes", "rush")
+    # the policy sees the create, with the text in its args
+    assert [event for event, _ in policy.seen] == ["build.create"]
+    assert policy.seen[0][1]["args"].notes == "rush"
+    assert "notes" not in policy.seen[0][1]["payload"]
+    out = capsys.readouterr().out
+    assert "request: POST note/\n" in out
+    assert '"model_id": "<pk of the new build>"' in out
+    assert '"content": "<p>rush</p>"' in out
+
+
+def test_every_new_item_gets_its_note(monkeypatch, capsys):
+    from inventree_cli import api, common
+    monkeypatch.setattr(api, "append_log", lambda path, entry: None)
+    policy = Recorder()
+    c = client(True, policy)
+    c.api.request.return_value.json.return_value = {"pk": 126}
+    common.add_note(c, "stock.stockitem", [{"pk": 601}, {"pk": 602}], "x", "stock item",
+                    "stock set-notes")
+    assert [call.kwargs["json"]["model_id"] for call in c.api.request.call_args_list] == [601, 602]
+    assert policy.seen == []
+
+
+def test_a_note_that_fails_says_the_record_exists(monkeypatch):
+    from inventree_cli import api, common
+    monkeypatch.setattr(api, "append_log", lambda path, entry: None)
+    c = client(True)
+    c.api.request.side_effect = http_error(403, "no")
+    with pytest.raises(ApiError) as e:
+        common.add_note(c, "stock.stockitem", [{"pk": 601}, {"pk": 602}], "x", "stock item",
+                        "stock set-notes")
+    assert str(e.value) == (
+        "stock item pk 601, 602 created, but the notes are not stored (POST note/: HTTP 403: "
+        "no). Add them with `stock set-notes`; do not re-run the create")
 
 
 def http_error(status, body):
@@ -153,8 +217,69 @@ def test_a_failed_re_read_does_not_log_the_token(monkeypatch):
     logged = []
     monkeypatch.setattr(api, "append_log", lambda path, entry: logged.append(entry))
     c = client(True)
-    c.api.get.side_effect = [{"pk": 1}, http_error(500, "down")]
-    c.api.request.return_value.json.return_value = {"pk": 1}
-    c.write("PATCH", "part/1/", {}, target="x", record_url="part/1/")
+    c.api.get.side_effect = [{"pk": 405}, http_error(500, "down")]
+    c.api.request.return_value.json.return_value = {"pk": 405}
+    c.write("PATCH", "part/405/", {}, target="x", record_url="part/405/")
     assert logged[0]["after"] == {"refetch_failed": "HTTP 500: down"}
     assert "secret" not in json.dumps(logged)
+
+
+SO = {"pk": 72, "reference": "SO-0012", "status": 15}
+SHIPMENT = {"pk": 91, "order": 72, "reference": "1"}
+SHIPMENT_NOTES = ("so", "shipment-notes", "pk:72", "--shipment", "1", "--notes", "new")
+
+
+def test_shipment_notes_are_the_shipments_note(capsys):
+    data = {"order/so/72/": SO, "order/so/shipment/": [SHIPMENT],
+            "note/": [note(125, "<p>old</p>", model_id=91)]}
+    c = FakeClient(**data)
+    assert sent(*SHIPMENT_NOTES, data=data) == (
+        "so.shipment-notes", "PATCH", "note/125/", {"content": "<p>new</p>"})
+    run(c, *SHIPMENT_NOTES)
+    assert c.lists[-1] == ("note/", {"model_type": "order.salesordershipment",
+                                     "model_id": 91, "template": "false"})
+
+
+def test_a_build_is_shown_with_its_note_as_text(capsys):
+    data = {"build/405/": {**BUILD, "part": 401}, "note/": [note(123, "<p>cut &amp; fit</p>")]}
+    run(FakeClient(**data), "build", "show", "pk:405", "--json")
+    assert json.loads(capsys.readouterr().out)["notes"] == "cut & fit"
+
+
+def test_stock_is_shown_with_its_note_as_text(capsys):
+    data = {"stock/405/": {"pk": 405, "part": 401}, "note/": [note(124, "<p>bagged</p>")]}
+    run(FakeClient(**data), "stock", "show", "pk:405", "--json")
+    assert json.loads(capsys.readouterr().out)["notes"] == "bagged"
+
+
+@pytest.mark.parametrize("status, done", [(20, False), (40, True)])
+def test_a_finish_is_done_once_the_build_is_complete(monkeypatch, status, done):
+    from inventree_cli import validate
+    monkeypatch.setattr(validate, "check_build_finish", lambda *args: None)
+    c = FakeClient(**{"build/405/": {**BUILD, "status": status}})
+    given = {}
+    monkeypatch.setattr(c, "write", lambda *args, **kw: given.update(kw))
+    run(c, "build", "finish", "pk:405")
+    assert given["done"]() is done
+
+
+@pytest.mark.parametrize("text, message", [
+    ("x" * 50000, "the note is longer than 50000 characters as stored"),
+    ("see expression (x)", "the server removes 'expression(' from a note; reword it"),
+])
+def test_a_note_the_server_would_not_keep_stops_the_create(text, message):
+    policy = Recorder()
+    c = FakeClient(policy, **{"part/401/": BOARD})
+    assert refused(c, "build", "create", "--part", "pk:401", "--quantity", "1",
+                   "--notes", text) == message
+    assert policy.seen == []
+
+
+def test_build_outputs_are_listed_by_serial_with_their_location(capsys):
+    outputs = [{"pk": 642, "serial": "107", "location_detail": {"pathstring": "Cupboard"}},
+               {"pk": 641, "serial": "98", "location_detail": {"pathstring": "Cupboard"}}]
+    c = FakeClient(**{"build/405/": {**BUILD, "part": 401}, "stock/": outputs})
+    run(c, "build", "show", "pk:405")
+    assert [line.split() for line in capsys.readouterr().out.splitlines()[-2:]] == [
+        ["641", "98", "Cupboard"], ["642", "107", "Cupboard"]]
+    assert ("stock/", {"build": 405, "part_detail": "true", "location_detail": "true"}) in c.lists
