@@ -1,12 +1,14 @@
 """Hold, line and header edits, shipments and build stock verbs."""
 
+from unittest import mock
+
 import pytest
 
 from inventree_cli import resolve
 from inventree_cli import validate as v
 from inventree_cli.testing import FakeClient, run
 
-from support import refusal, sent
+from support import Recorder, applied, refusal, sent
 
 PO = {"pk": 73, "reference": "PO-0014", "status": 20, "supplier": 512,
       "supplier_name": "Contoso", "status_text": "Placed", "target_date": None}
@@ -188,10 +190,214 @@ def test_consumed_stock_is_not_allocated_again():
         "line 86 401 is fully allocated (0, 8 consumed of 8)"
 
 
+PIN = build_line(allocated=4.0, consumed=0.0, part_detail={"name": "WIDGET-PIN"})
+OUTPUT = {"pk": 642, "serial": "Q362", "build": 73, "is_building": True, "quantity": 1.0,
+          "part_detail": {"name": "WIDGET"}}
+UNSERIALISED = {**OUTPUT, "serial": None}
+
+
+def allocation(pk, quantity, into=None):
+    return {"pk": pk, "build_line": 86, "stock_item": 605, "quantity": quantity,
+            "install_into": into}
+
+
 def test_unallocating_a_trackable_line_needs_the_output():
-    data = {"build/line/": [build_line(trackable=True, allocated=2.0, consumed=0.0)]}
-    assert refusal("build", "unallocate", "1", "--line", "86", data=data) == (
-        "line 86 is trackable; give --output, or nothing is removed")
+    line = build_line(trackable=True, allocated=2.0, consumed=0.0)
+    for held in ([], [allocation(96, 2.0, 642)]):
+        data = {"build/line/": [line], "build/item/": held}
+        assert refusal("build", "unallocate", "1", "--line", "86", data=data) == (
+            "line 86 is trackable; give --output, or nothing is removed")
+
+
+@pytest.mark.parametrize("line, held, into, output, target", [
+    (PIN, [allocation(96, 1.5), allocation(97, 2.5), {**allocation(98, 7.0), "build_line": 87}],
+     OUTPUT, [],
+     "remove 2 allocation(s) totalling 4 from line 86 WIDGET-PIN"),
+    ({**PIN, "trackable": True}, [allocation(96, 1.0, 642), allocation(97, 3.0, 643)],
+     OUTPUT, ["--output", "Q362"],
+     "remove 1 allocation(s) totalling 1 from line 86 WIDGET-PIN for output "
+     "stock Q362 (WIDGET)"),
+    ({**PIN, "trackable": True}, [allocation(96, 1.0, 642), allocation(97, 3.0, 643)],
+     UNSERIALISED, ["--output", "pk:642"],
+     "remove 1 allocation(s) totalling 1 from line 86 WIDGET-PIN for output "
+     "stock pk 642 (WIDGET)"),
+    ({**PIN, "trackable": True}, [allocation(96, 2.0), allocation(97, 2.0, 642)],
+     OUTPUT, [],
+     "remove 1 allocation(s) totalling 2 from line 86 WIDGET-PIN"),
+], ids=["untracked", "one output", "an output with no serial",
+        "allocated before the part was trackable"])
+def test_unallocating_names_what_the_server_will_remove(line, held, into, output, target,
+                                                        records, capsys):
+    records("stock", into)
+    c = FakeClient(Recorder(), **{"build/line/": [line], "build/item/": held})
+    run(c, "build", "unallocate", "1", "--line", "86", *output)
+    payload = {"build_line": 86, **({"output": 642} if output else {})}
+    (event, given), = c.policy.seen
+    assert (event, given["method"], given["url"], given["payload"]) == (
+        "build.unallocate", "POST", "build/73/unallocate/", payload)
+    assert c.lists[-1] == ("build/item/", {"build": 73, "build_line": 86,
+                                           "output": 642 if output else "null"})
+    assert capsys.readouterr().out.splitlines()[0] == (
+        f"target:  build BO-0013 (WIDGET, Production): {target}")
+
+
+@pytest.mark.parametrize("line, held, into, output, message", [
+    (PIN, [allocation(96, 4.0)], OUTPUT, ["--output", "Q362"],
+     "line 86 WIDGET-PIN has nothing allocated for output stock Q362 (WIDGET); "
+     "`build allocations` shows the 4 it has"),
+    ({**PIN, "trackable": True}, [allocation(96, 4.0, 643)], OUTPUT, ["--output", "Q362"],
+     "line 86 WIDGET-PIN has nothing allocated for output stock Q362 (WIDGET); "
+     "`build allocations` shows the 4 it has"),
+    ({**PIN, "trackable": True}, [allocation(96, 4.0, 643)], UNSERIALISED,
+     ["--output", "pk:642"],
+     "line 86 WIDGET-PIN has nothing allocated for output stock pk 642 (WIDGET); "
+     "`build allocations` shows the 4 it has"),
+    (PIN, [allocation(96, 4.0, 643)], OUTPUT, [],
+     "line 86 WIDGET-PIN has nothing allocated without an output; `build allocations` "
+     "shows the 4 it has"),
+    ({**PIN, "allocated": 0.0}, [], OUTPUT, [], "line 86 WIDGET-PIN has nothing allocated"),
+], ids=["output on an untracked line", "another output's", "an output with no serial",
+        "all for outputs", "none"])
+def test_unallocating_what_is_not_there_is_no_change(line, held, into, output, message,
+                                                     records, capsys):
+    records("stock", into)
+    c = FakeClient(Recorder(), **{"build/line/": [line], "build/item/": held})
+    c.apply, c.api = True, mock.Mock()
+    run(c, "build", "unallocate", "1", "--line", "86", *output, "--apply")
+    assert capsys.readouterr().out == f"no change: {message}\n"
+    assert c.policy.seen == [] and c.api.mock_calls == []
+
+
+@pytest.mark.parametrize("line, output, doomed, url", [
+    (PIN, [], allocation(96, 4.0),
+     "build/item/?build=73&build_line=86&output=null&limit=500"),
+    ({**PIN, "trackable": True}, ["--output", "Q362"], allocation(96, 4.0, 642),
+     "build/item/?build=73&build_line=86&output=642&limit=500"),
+], ids=["no output", "one output"])
+def test_an_applied_unallocation_logs_the_allocations_either_side(line, output, doomed, url,
+                                                                  records, monkeypatch, capsys):
+    """The build holds other allocations, which the log leaves out."""
+    records("stock", OUTPUT)
+    others = [{**allocation(98, 7.0), "build_line": 87}, allocation(99, 1.0, 643)]
+    held = {"count": 1, "results": [doomed]}
+    gone = {"count": 0, "results": []}
+    data = {"build/line/": [line], "build/item/": [doomed, *others], url: held,
+            "build/item/?build=73&limit=500": {"count": 3, "results": [doomed, *others]}}
+    c = applied(monkeypatch, "build", "unallocate", "1", "--line", "86", *output, data=data,
+                answer={}, after={url: gone, "build/item/?build=73&limit=500":
+                                  {"count": 2, "results": others}})
+    payload = {"build_line": 86, **({"output": 642} if output else {})}
+    assert c.sent == [("POST", "build/73/unallocate/", payload, {})]
+    assert [(e["before"], e["after"]) for e in c.logged] == [(held, gone)]
+    assert capsys.readouterr().out.splitlines()[-1] == "applied"
+
+
+def test_allocations_are_listed_for_the_build(capsys):
+    held = {**allocation(96, 4.0, 642), "part_detail": {"name": "WIDGET-PIN"},
+            "stock_item_detail": {"serial": None, "batch": "B7"}}
+    c = FakeClient(**{"build/item/": [held]})
+    run(c, "build", "allocations", "1")
+    assert c.lists == [("build/item/", {"build": 73, "stock_detail": "true",
+                                        "part_detail": "true"})]
+    assert capsys.readouterr().out == (
+        "build BO-0013 (WIDGET, Production)\n"
+        "pk  line  part        stock  serial  batch  qty  into output\n"
+        "96  86    WIDGET-PIN  605            B7     4    642\n")
+
+
+EXTRA = {"pk": 89, "order": 73, "reference": "Carriage", "quantity": 1.0, "price": 9.0,
+         "price_currency": "EUR"}
+
+
+def test_po_list_asks_the_server_for_one_supplier(records, capsys):
+    records("company", {"pk": 512, "name": "Contoso"})
+    rows = [{**PO, "creation_date": "2003-04-01", "completed_lines": 1, "line_items": 2,
+             "description": "Pins"},
+            {**PO, "pk": 74, "reference": "PO-0013", "status": 30}]
+    c = FakeClient(**{"order/po/": rows})
+    run(c, "po", "list", "--supplier", "Contoso", "--open")
+    assert c.lists == [("order/po/", {"ordering": "-reference", "supplier": 512})]
+    assert capsys.readouterr().out == (
+        "pk  ref      supplier  status  created     target  complete  lines  description\n"
+        "73  PO-0014  Contoso   Placed  2003-04-01                    1/2    Pins\n")
+
+
+def test_po_show_lists_lines_attachments_and_extras(capsys):
+    line = {"pk": 85, "order": 73, "sku": "W-1", "internal_part_name": "WIDGET-PIN",
+            "quantity": 12.0, "received": 5.0, "purchase_price": "0.5",
+            "purchase_price_currency": "EUR", "target_date": None, "notes": ""}
+    c = FakeClient(**{
+        "order/po-line/": [line], "order/po-extra-line/": [EXTRA],
+        "attachment/": [{"pk": 159, "filename": "quote.pdf", "comment": "as quoted"}]})
+    run(c, "po", "show", "1")
+    assert c.lists == [("order/po-line/", {"order": 73}),
+                       ("order/po-extra-line/", {"order": 73}),
+                       ("attachment/", {"model_type": "purchaseorder", "model_id": 73})]
+    assert capsys.readouterr().out == (
+        "pk            73\nreference     PO-0014\nsupplier      512 Contoso\n"
+        "supplier ref  \nstatus        Placed\ncreated       \nissued        \n"
+        "target        \ncomplete      \ncurrency      \ntotal         \n"
+        "project       \ndescription   \n"
+        "lines:\n"
+        "pk  sku  part        qty  received  price    target  notes\n"
+        "85  W-1  WIDGET-PIN  12   5         0.5 EUR\n"
+        "attachments (1):\n"
+        "  159  quote.pdf  as quoted\n"
+        "extra lines:\n"
+        "pk  reference  qty  price  currency\n"
+        "89  Carriage   1    9      EUR\n")
+
+
+def test_po_extra_lines(monkeypatch):
+    argv = ["po", "add-extra", "1", "--reference", "Carriage", "--quantity", "1",
+            "--price", "9"]
+    new = {"order": 73, "reference": "Carriage", "quantity": 1.0, "price": 9.0}
+    assert sent(*argv) == ("po.add-extra", "POST", "order/po-extra-line/", new)
+    assert sent(*argv, "--currency", "EUR")[3] == {**new, "price_currency": "EUR"}
+    c = applied(monkeypatch, *argv, data={"order/po/73/": PO}, answer={"pk": 89},
+                after={"order/po/73/": {**PO, "total_price": "9.00"}})
+    assert c.sent == [("POST", "order/po-extra-line/", new, {})]
+    assert [(e["before"], e["after"]) for e in c.logged] == [(PO, {**PO, "total_price": "9.00"})]
+
+    data = {"order/po-extra-line/": [EXTRA], "order/po-extra-line/89/": EXTRA}
+    argv = ["po", "set-extra", "1", "--line", "89", "--price", "10", "--quantity", "1"]
+    change = {"order": 73, "price": 10.0}
+    assert sent(*argv, data=data) == (
+        "po.set-extra", "PATCH", "order/po-extra-line/89/", change)
+    c = applied(monkeypatch, *argv, data=data, answer={**EXTRA, "price": 10.0},
+                after={"order/po-extra-line/89/": {**EXTRA, "price": 10.0}})
+    assert c.sent == [("PATCH", "order/po-extra-line/89/", change, {})]
+    assert [(e["before"], e["after"]) for e in c.logged] == [(EXTRA, {**EXTRA, "price": 10.0})]
+    assert refusal("po", "set-extra", "1", "--line", "88", "--price", "10",
+                   data=data) == "extra line 88 is not on PO-0014"
+
+
+def test_po_address_is_one_of_the_suppliers():
+    data = {"company/address/216/": {"pk": 216, "company": 512},
+            "company/address/217/": {"pk": 217, "company": 531}}
+    assert sent("po", "set", "1", "--address", "216", data=data) == (
+        "po.set", "PATCH", "order/po/73/", {"address": 216})
+    assert refusal("po", "set", "1", "--address", "217", data=data) == (
+        "address 217 is not an address of this order's supplier")
+    assert refusal("po", "set", "1", "--address", "218", data=data) == (
+        "no company address with pk 218")
+
+
+def test_po_complete_needs_every_line_received(monkeypatch, capsys):
+    line = {"pk": 85, "order": 73, "sku": "W-1", "quantity": 12.0, "received": 12.0}
+    data = {"order/po-line/": [line], "order/po/73/": PO}
+    assert sent("po", "complete", "1", data=data) == (
+        "po.complete", "POST", "order/po/73/complete/", {"accept_incomplete": False})
+    done = {**PO, "status": 30, "status_text": "Complete"}
+    c = applied(monkeypatch, "po", "complete", "1", data=data, answer={},
+                after={"order/po/73/": done})
+    assert c.sent == [("POST", "order/po/73/complete/", {"accept_incomplete": False}, {})]
+    assert [(e["before"], e["after"]) for e in c.logged] == [(PO, done)]
+    assert capsys.readouterr().out.splitlines()[-1] == "applied: pk 73"
+    data["order/po-line/"] = [{**line, "received": 5.0}]
+    assert refusal("po", "complete", "1", data=data) == (
+        "PO has unreceived lines; receive them, or complete in the web UI if the "
+        "shortfall is intended:\n  line 85 W-1: 5 of 12 received")
 
 
 OPEN_LINE = build_line(bom_item=455, consumed=0.0, part=401)

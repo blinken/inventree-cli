@@ -15,11 +15,16 @@ from .api import Client
 
 def _split(ref: str):
     ref = ref.strip()
+    kind, value = None, ref
     if ":" in ref:
-        kind, _, value = ref.partition(":")
-        if kind in ("pk", "serial", "ipn", "name", "ref", "key", "batch", "sku"):
-            return kind, value.strip()
-    return None, ref
+        prefix, _, rest = ref.partition(":")
+        if prefix in ("pk", "serial", "ipn", "name", "ref", "key", "batch", "sku"):
+            kind, value = prefix, rest.strip()
+    # An empty filter or search matches every record, and so would resolve
+    # to the only one there is.
+    if not value:
+        raise CliError(f"reference {ref!r} is empty")
+    return kind, value
 
 
 def _one(items: list[dict], what: str, ref: str, label=lambda r: r.get("name")):
@@ -123,11 +128,16 @@ def company(c: Client, ref: str) -> dict:
     kind, v = _split(ref)
     if kind == "pk":
         return _detail(c, "company/", v, "company")
-    items = c.list("company/", limit=100, search=v)
-    natural = [r for r in items if r.get("name", "").lower() == v.lower()]
+    # The search also reads description, website and tax number, and takes
+    # the words of a phrase one by one (1.7.7 source, 2026-12-24), so a hit
+    # is a name match only where the name itself holds the text.
+    want = v.lower()
+    names = [(r, (r.get("name") or "").lower())
+             for r in c.list("company/", limit=100, search=v)]
+    natural = [r for r, name in names if name == want]
     if not natural and not v.isdigit():
         # a partial name still resolves when it picks out one company
-        natural = items
+        natural = [r for r, name in names if want in name]
     if kind == "name":
         return _one(natural, "company", ref)
     return validate.resolve_bare(natural, _pk_or_none(c, "company/", v),

@@ -221,10 +221,32 @@ def check_part_ipn(part: dict, ipn: str, holders: list[dict]) -> str | None:
     return ipn
 
 
+CHECKBOX_TRUE = ("1", "y", "yes", "t", "true", "ok", "on")
+CHECKBOX_FALSE = ("0", "n", "no", "f", "false", "off")
+
+
+def param_value(template: dict, value: str) -> str:
+    """The value as the server will hold it. A checkbox parameter is saved
+    as 'True' for the true words and as 'False' for any other text at all,
+    without error (1.7.7 source, 2026-12-24), so only a word that says one
+    or the other is taken."""
+    value = (value or "").strip()
+    if not template.get("checkbox"):
+        return value
+    if value.lower() in CHECKBOX_TRUE:
+        return "True"
+    if value.lower() in CHECKBOX_FALSE:
+        return "False"
+    raise CliError(f"parameter {template.get('name')!r} is a checkbox; {value!r} is "
+                   f"neither true ({', '.join(CHECKBOX_TRUE)}) nor false "
+                   f"({', '.join(CHECKBOX_FALSE)})")
+
+
 def check_param_set(name: str, value: str, templates: list[dict],
                     existing: list[dict]) -> tuple[str, dict, dict | None]:
     """Returns (method, template, existing parameter or None) for setting
-    one parameter on a part. The parameter template must already exist."""
+    one parameter on a part. The parameter template must already exist.
+    `param_value` gives the value to send."""
     value = (value or "").strip()
     if not value:
         raise CliError("value is empty; a parameter is replaced, never cleared, "
@@ -232,6 +254,7 @@ def check_param_set(name: str, value: str, templates: list[dict],
     tpl = [t for t in templates if t.get("name") == name]
     if len(tpl) != 1:
         raise CliError(f"parameter template {name!r} found {len(tpl)} times")
+    value = param_value(tpl[0], value)
     mine = [p for p in existing if p.get("template") == tpl[0].get("pk")]
     if not mine:
         return "POST", tpl[0], None

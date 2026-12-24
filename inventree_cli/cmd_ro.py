@@ -147,7 +147,7 @@ def add_line(c, a):
             {"order": ro["pk"], "item": item["pk"], "quantity": quantity,
              "notes": a.notes},
             target=f"{_label(ro)}: {quantity:g} of stock pk {item['pk']}",
-            context={"ro": ro, "item": item})
+            record_url=f"order/ro/{ro['pk']}/", context={"ro": ro, "item": item})
 
 
 def add_extra(c, a):
@@ -159,7 +159,8 @@ def add_extra(c, a):
         if a.currency or c.config.currency:
             payload["price_currency"] = a.currency or c.config.currency
     c.write("POST", "order/ro-extra-line/", payload,
-            target=f"{_label(ro)}: extra line {a.reference!r}", context={"ro": ro})
+            target=f"{_label(ro)}: extra line {a.reference!r}",
+            record_url=f"order/ro/{ro['pk']}/", context={"ro": ro})
 
 
 def set_(c, a):

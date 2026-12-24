@@ -103,12 +103,28 @@ def check_build_allocate(build: dict, line: dict, item: dict, quantity: float | 
     return quantity
 
 
-def check_unallocate(line: dict, output: str | None):
+def check_unallocate(line: dict, output: str | None,
+                     removed: list[dict] | None = None):
     """Without an output the server removes only allocations that have
-    none, which on a trackable line is nothing."""
-    if line.get("trackable") and not output:
+    none. A trackable line is allocated by output, so it has none unless
+    they were made before its part became trackable (1.7.7 source,
+    2026-12-24). `removed` is what the request would take off the line,
+    where that has been read; without any, the output was left out by
+    mistake."""
+    if line.get("trackable") and not output and not removed:
         raise CliError(f"line {line.get('pk')} is trackable; give --output, or nothing "
                        "is removed")
+
+
+def allocations_removed(line: dict, output: dict | None,
+                        allocations: list[dict]) -> list[dict]:
+    """The allocations an unallocate request takes off a line. The server
+    removes those made against the output given, or against none when none
+    is given, and removing nothing is not an error to it (1.7.7 source,
+    2026-12-24)."""
+    into = output.get("pk") if output else None
+    return [al for al in allocations
+            if al.get("build_line") == line.get("pk") and al.get("install_into") == into]
 
 
 def check_build_create(part: dict, quantity: float, target: str | None,

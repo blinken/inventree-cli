@@ -2,7 +2,7 @@
 what is tested here is a refusal."""
 
 import pytest
-from support import Recorder, refusal, sent
+from support import Recorder, applied, next_reference, refusal, sent
 
 from inventree_cli.testing import FakeClient, refused, run
 
@@ -167,6 +167,26 @@ def test_adding_a_line():
         "order": 75, "part": 409, "quantity": 2.0, "notes": ""}
 
 
+def test_an_applied_line_is_logged_with_the_order_either_side(monkeypatch, capsys):
+    before = {**ORDER, "line_items": 1}
+    after = {**before, "line_items": 2}
+    c = applied(monkeypatch, *ADD, "2", data=server(order=before, **{"part/409/": PART}),
+                answer={"pk": 88}, after={"order/transfer-order/75/": after})
+    assert c.sent == [("POST", "order/transfer-order-line/",
+                       {"order": 75, "part": 409, "quantity": 2.0, "notes": ""}, {})]
+    assert [(e["before"], e["after"]) for e in c.logged] == [(before, after)]
+    assert capsys.readouterr().out.splitlines()[-1] == "applied: pk 88"
+
+
+def test_an_applied_creation_reports_the_new_record(monkeypatch, capsys):
+    c = applied(monkeypatch, *CREATE, data=server(), answer={"pk": 76})
+    assert c.sent == [("POST", "order/transfer-order/", {
+        "reference": "TO-0009", "description": "", "consume": False, "responsible": 1,
+        "take_from": 204, "destination": 205}, {})]
+    assert [(e["before"], e["after"]) for e in c.logged] == [(None, None)]
+    assert capsys.readouterr().out.splitlines()[-1] == "applied: pk 76"
+
+
 @pytest.mark.parametrize("part, quantity, message", [
     ({"virtual": True}, "1", "part WIDGET-B is virtual; it has no stock to transfer"),
     ({"active": False}, "1", "part WIDGET-B is inactive"),
@@ -191,3 +211,37 @@ def test_a_sum_of_floats_is_not_over_the_quantity_held():
     data = server(line={"quantity": 1, "allocated": 1},
                   item={"quantity": 1.0, "allocated": 1.0}, allocations=parts)
     assert sent(*COMPLETE, data=data)[2] == "order/transfer-order/75/complete/"
+
+
+def test_list_shows_where_the_stock_goes(capsys):
+    rows = [{**ORDER, "take_from_detail": STORES, "destination_detail": LINE_SIDE,
+             "target_date": "2003-08-04", "line_items": 1, "description": "Line kit"},
+            {**ORDER, "pk": 74, "reference": "TO-0006", "status_text": "Pending",
+             "take_from_detail": None, "destination_detail": None, "consume": True,
+             "target_date": None, "line_items": 0, "description": "Scrap"}]
+    client = FakeClient(**{"order/transfer-order/": rows})
+    run(client, "to", "list")
+    assert capsys.readouterr().out.splitlines() == [
+        "pk  ref      status   from    to    consume  target      lines  description",
+        "75  TO-0007  Issued   Stores  Line  no       2003-08-04  1      Line kit",
+        "74  TO-0006  Pending                yes                  0      Scrap"]
+    run(client, "to", "list", "--open")
+    assert client.lists == [
+        ("order/transfer-order/", {"ordering": "-reference"}),
+        ("order/transfer-order/", {"ordering": "-reference", "outstanding": "true"})]
+
+
+def test_create_takes_the_next_reference_from_the_server(monkeypatch, capsys):
+    next_reference(monkeypatch, {"order/transfer-order/": "TO-0008"})
+    assert sent("to", "create", "--to", "pk:205", data=server()) == (
+        "to.create", "POST", "order/transfer-order/",
+        {"reference": "TO-0008", "description": "", "consume": False, "responsible": 1,
+         "destination": 205})
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "target:  new TO TO-0008: from anywhere, to Line")
+    taken = server(**{"order/transfer-order/": lambda reference: [ORDER]})
+    assert refusal("to", "create", "--to", "pk:205", data=taken) == (
+        "TO reference TO-0008 already exists")
+    next_reference(monkeypatch, {"order/transfer-order/": None})
+    assert refusal("to", "create", "--to", "pk:205", data=server()) == (
+        "could not determine next TO reference; give --reference")

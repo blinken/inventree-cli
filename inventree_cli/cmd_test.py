@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from . import resolve, validate
+from .cmd_stock.shared import label_of
 from .output import emit_json
 
 
@@ -33,9 +34,7 @@ def run(c, a):
         d = validate.parse_date(a.date, "test date")
         validate.not_future(d, "test date")
         payload["finished_datetime"] = f"{d.isoformat()}T12:00:00"
-    pd = item.get("part_detail") or {}
-    target = (f"stock {item.get('serial') or item['pk']} ({pd.get('IPN')} "
-              f"{pd.get('name')}), template {tpl['pk']} {tpl.get('test_name')}")
+    target = f"{label_of(item)}, template {tpl['pk']} {tpl.get('test_name')}"
     if a.attach:
         path = Path(a.attach)
         validate.check_attachment(path.exists(), path.stat().st_size if path.exists() else 0,
@@ -44,8 +43,9 @@ def run(c, a):
             return c.write("POST", "stock/test/", payload, target=target,
                            files={"attachment": (path.name, None)})
         with path.open("rb") as fo:
-            return c.write("POST", "stock/test/", payload, target=target,
+            resp = c.write("POST", "stock/test/", payload, target=target,
                            files={"attachment": (path.name, fo)})
-    resp = c.write("POST", "stock/test/", payload, target=target)
+    else:
+        resp = c.write("POST", "stock/test/", payload, target=target)
     if resp is not None and a.json:
         emit_json(resp)

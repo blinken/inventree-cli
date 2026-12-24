@@ -1,10 +1,11 @@
 """Attachments: listing by noun, uploading to a part, and saving one locally."""
 
+import json
 from pathlib import Path
 from unittest import mock
 
 import pytest
-from support import refusal, sent
+from support import Recorder, applied, refusal, sent
 
 from inventree_cli import api
 from inventree_cli.testing import FakeClient, run
@@ -53,6 +54,73 @@ def test_a_file_is_attached_to_a_part(tmp_path):
                 data={"part/405/": PART}) == (
         "part.attach", "POST", "attachment/",
         {"model_type": "part", "model_id": 405, "comment": "rev B"})
+
+
+def test_an_applied_upload_sends_the_file_under_the_name_given(tmp_path, monkeypatch, capsys):
+    f = tmp_path / "drawing.pdf"
+    f.write_bytes(b"%PDF")
+    upload = {"model_type": "part", "model_id": 405, "comment": "rev B"}
+    stored = {"pk": 159, "filename": "plan.pdf", **upload}
+    c = applied(monkeypatch, "part", "attach", "pk:405", str(f), "--comment", "rev B",
+                "--as", "plan.pdf", data={"part/405/": PART}, answer=stored)
+    assert c.sent == [("POST", "attachment/", upload, {"attachment": ("plan.pdf", b"%PDF")})]
+    assert c.logged == [{
+        "event": "part.attach", "method": "POST", "url": "attachment/", "payload": upload,
+        "files": ["plan.pdf"], "before": None, "after": None, "response": stored,
+        "result_pks": [159]}]
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        "file:    attachment = plan.pdf", "applied: pk 159"]
+
+
+def test_a_file_already_attached_under_that_name_is_not_sent(tmp_path, capsys):
+    f = tmp_path / "drawing.pdf"
+    f.write_bytes(b"%PDF")
+    c = FakeClient(policy := Recorder(), **{
+        "part/405/": PART, "attachment/": [{"pk": 159, "filename": "drawing.pdf"}]})
+    run(c, "part", "attach", "pk:405", str(f))
+    assert capsys.readouterr().out == "skip: drawing.pdf already attached to WIDGET-A\n"
+    assert policy.seen == []
+    assert c.lists == [("attachment/", {"model_type": "part", "model_id": 405})]
+
+
+ITEM = {"pk": 605, "serial": "Q395", "part": 401, "part_detail": {"name": "WIDGET", "IPN": "W-1"}}
+TESTED = {"stock/605/": ITEM, "part/test-template/": [
+    {"pk": 57, "part": 401, "key": "leaktest", "test_name": "Leak test", "enabled": True}]}
+RESULT = {"stock_item": 605, "template": 57, "result": True, "value": "", "notes": ""}
+
+
+def trace(tmp_path):
+    f = tmp_path / "trace.pdf"
+    f.write_bytes(b"%PDF")
+    return ("test", "add", "pk:605", "pk:57", "--pass", "--attach", str(f))
+
+
+def test_a_result_names_its_file_without_opening_it(tmp_path, monkeypatch, capsys):
+    held, given = FakeClient.write, []
+
+    def write(self, method, url, payload, **kw):
+        given.append(kw["files"])
+        return held(self, method, url, payload, **kw)
+
+    monkeypatch.setattr(FakeClient, "write", write)
+    assert sent(*trace(tmp_path), data=TESTED) == ("test.add", "POST", "stock/test/", RESULT)
+    assert given == [{"attachment": ("trace.pdf", None)}]
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        "file:    attachment = trace.pdf", "dry run; re-run with --apply to send"]
+    assert refusal("test", "add", "pk:605", "pk:57", "--pass", "--attach",
+                   str(tmp_path / "missing.pdf"), data=TESTED) == "attachment file does not exist"
+
+
+def test_an_applied_result_sends_its_file(tmp_path, monkeypatch, capsys):
+    stored = {"pk": 134, **RESULT, "attachment": "/media/stock/605/trace.pdf"}
+    c = applied(monkeypatch, *trace(tmp_path), "--json", data=TESTED, answer=stored)
+    assert c.sent == [("POST", "stock/test/", RESULT, {"attachment": ("trace.pdf", b"%PDF")})]
+    assert c.logged == [{
+        "event": "test.add", "method": "POST", "url": "stock/test/", "payload": RESULT,
+        "files": ["trace.pdf"], "before": None, "after": None, "response": stored,
+        "result_pks": [134]}]
+    out = capsys.readouterr().out
+    assert out.partition("applied: pk 134\n")[2] == json.dumps(stored, indent=2) + "\n"
 
 
 def attachment(**over):

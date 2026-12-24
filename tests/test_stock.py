@@ -1,6 +1,7 @@
 """Stock quantity and field verbs."""
 
 import argparse
+import json
 
 import pytest
 
@@ -8,7 +9,7 @@ from inventree_cli import common, resolve
 from inventree_cli import validate as v
 from inventree_cli.testing import FakeClient, run
 
-from support import Recorder, refusal, sent
+from support import Recorder, applied, refusal, sent
 
 BULK = {"pk": 605, "serial": None, "part": 401, "quantity": 10.0, "allocated": 2.0,
         "status": 10, "location": 203, "delete_on_deplete": False, "installed_items": 0,
@@ -305,3 +306,140 @@ def test_history_shows_what_changed(item, capsys):
         ["111", "2003-07-02T09:30", "update", "quantity", "10->4,", "batch", "-->B7,",
          "removed=6"],
         ["112", "2003-07-02T09:00", "create"]]
+
+
+STORED = {"stock/605/": BULK, "stock/location/203/": SHELF}
+SUPPLIER_PART = {"pk": 536, "SKU": "ACME-W1", "part": 401, "supplier": 531}
+SOURCED = {"stock/605/": BULK, "company/part/536/": SUPPLIER_PART}
+LINK = ("stock", "set-supplier-part", "pk:605", "--supplier-part", "pk:536")
+
+
+def test_an_item_is_linked_to_its_supplier_part(capsys):
+    assert sent(*LINK, data=SOURCED) == (
+        "stock.set-supplier-part", "PATCH", "stock/605/", {"supplier_part": 536})
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "target:  stock pk 605 (W-1 WIDGET): supplier part -> 'ACME-W1' (pk 536, "
+        "supplier 531)")
+
+
+def test_a_sku_is_looked_up_at_the_supplier_named():
+    c = FakeClient(**{"stock/605/": BULK, "company/531/": {"pk": 531, "name": "Acme"},
+                      "company/part/": [SUPPLIER_PART]})
+    run(c, "stock", "set-supplier-part", "pk:605", "--supplier-part", "sku:ACME-W1",
+        "--supplier", "pk:531")
+    assert c.lists == [("company/part/", {"SKU": "ACME-W1", "supplier": 531})]
+
+
+def test_a_supplier_part_already_linked_is_not_sent(capsys):
+    policy = Recorder()
+    run(FakeClient(policy, **{**SOURCED, "stock/605/": {**BULK, "supplier_part": 536}}), *LINK)
+    assert capsys.readouterr().out == (
+        "no change: stock pk 605 (W-1 WIDGET) already links supplier part 'ACME-W1'\n")
+    assert policy.seen == []
+
+
+def test_an_applied_supplier_part_link_logs_the_item_either_side(monkeypatch, capsys):
+    linked = {**BULK, "supplier_part": 536}
+    c = applied(monkeypatch, *LINK, data=SOURCED, answer=linked, after={"stock/605/": linked})
+    assert c.sent == [("PATCH", "stock/605/", {"supplier_part": 536}, {})]
+    assert c.logged == [{
+        "event": "stock.set-supplier-part", "method": "PATCH", "url": "stock/605/",
+        "payload": {"supplier_part": 536}, "files": [], "before": BULK, "after": linked,
+        "response": linked, "result_pks": [605]}]
+    assert capsys.readouterr().out.splitlines()[-1] == "applied: pk 605"
+
+
+SPLIT = ("stock", "split", "pk:605", "--quantity", "3")
+TRANSFER = {"items": [{"pk": 605, "quantity": 3.0}], "location": 203,
+            "notes": "Split into packaging units"}
+
+
+def test_a_split_stays_where_the_item_is_unless_told(capsys):
+    assert sent(*SPLIT, data=STORED) == ("stock.split", "POST", "stock/transfer/", TRANSFER)
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "target:  stock pk 605 (W-1 WIDGET): 3 of 10 into a new item at Stores/Shelf")
+    assert refusal(*SPLIT, data={**STORED, "stock/location/203/": {
+        **SHELF, "structural": True}}) == (
+        "location Stores/Shelf is structural; stock cannot be placed in it")
+
+
+def test_an_applied_split_logs_the_item_and_the_one_made(monkeypatch, capsys):
+    left, new = {**BULK, "quantity": 7.0}, {"pk": 609, "parent": 605, "quantity": 3.0}
+    c = applied(monkeypatch, *SPLIT, data=STORED, answer=TRANSFER,
+                after={"stock/605/": left, "stock/": [new]})
+    assert c.sent == [("POST", "stock/transfer/", TRANSFER, {})]
+    assert c.logged == [{
+        "event": "stock.split", "method": "POST", "url": "stock/transfer/",
+        "payload": TRANSFER, "files": [], "before": BULK, "after": left,
+        "response": TRANSFER, "result_pks": [605], "created": [new]}]
+    assert capsys.readouterr().out.splitlines()[-1] == "applied: pk 605; new pk 609"
+
+
+TEMPLATE = {"pk": 57, "part": 401, "key": "leaktest", "test_name": "Leak test",
+            "enabled": True}
+TESTED = {"stock/605/": BULK, "part/test-template/": [TEMPLATE]}
+RESULT = {"stock_item": 605, "template": 57, "result": True, "value": "", "notes": ""}
+
+
+def result(pk, key, name, date, **over):
+    return {"pk": pk, "template_detail": {"key": key, "test_name": name}, "date": date,
+            "result": True, "value": "", "notes": "", "attachment": None, **over}
+
+
+def test_results_are_listed_by_test_then_date(capsys):
+    c = FakeClient(**{"stock/605/": BULK, "stock/test/": [
+        result(133, "leaktest", "Leak test", "2003-07-05T10:00:00Z", value="0.2", notes="ok"),
+        result(132, "leaktest", "Leak test", "2003-07-02T10:00:00Z", result=False),
+        result(131, "burnin", "Burn in", "2003-07-09T10:00:00Z",
+               attachment="/media/stock/605/trace.pdf")]})
+    run(c, "stock", "tests", "pk:605")
+    assert c.lists == [("stock/test/", {"stock_item": 605, "template_detail": "true"})]
+    assert [line.rstrip() for line in capsys.readouterr().out.splitlines()] == [
+        LABEL,
+        "pk   date        key       name       result  value  attachment  notes",
+        "131  2003-07-09  burnin    Burn in    pass           yes",
+        "132  2003-07-02  leaktest  Leak test  FAIL           no",
+        "133  2003-07-05  leaktest  Leak test  pass    0.2    no          ok"]
+
+
+def test_a_result_is_recorded_against_the_template(capsys):
+    c = FakeClient(policy := Recorder(), **TESTED)
+    run(c, "test", "add", "pk:605", "leaktest", "--fail", "--value", "0.2", "--notes", "drips",
+        "--date", "2003-07-05")
+    event, given = policy.seen[0]
+    assert (event, given["method"], given["url"], given["payload"]) == (
+        "test.add", "POST", "stock/test/",
+        {**RESULT, "result": False, "value": "0.2", "notes": "drips",
+         "finished_datetime": "2003-07-05T12:00:00"})
+    assert c.lists == [("part/test-template/", {"part": 401}),
+                       ("stock/test/", {"stock_item": 605})]
+    assert capsys.readouterr().out.splitlines()[0] == (
+        f"target:  {LABEL}, template 57 Leak test")
+
+
+def test_a_second_result_for_a_template_is_asked_for():
+    data = {**TESTED, "stock/test/": [{"pk": 132, "template": 57}]}
+    assert refusal("test", "add", "pk:605", "pk:57", "--pass", data=data) == (
+        "template 'Leak test' already has 1 result(s) on this item (pk 132); use --again "
+        "to add another")
+    assert sent("test", "add", "pk:605", "pk:57", "--pass", "--again", data=data) == (
+        "test.add", "POST", "stock/test/", RESULT)
+
+
+def test_an_applied_result_is_printed_when_asked_for(monkeypatch, capsys):
+    stored = {"pk": 134, **RESULT}
+    c = applied(monkeypatch, "test", "add", "pk:605", "pk:57", "--pass", "--json", data=TESTED,
+                answer=stored)
+    assert c.sent == [("POST", "stock/test/", RESULT, {})]
+    assert c.logged == [{
+        "event": "test.add", "method": "POST", "url": "stock/test/", "payload": RESULT,
+        "files": [], "before": None, "after": None, "response": stored, "result_pks": [134]}]
+    out = capsys.readouterr().out
+    assert out.partition("applied: pk 134\n")[2] == json.dumps(stored, indent=2) + "\n"
+
+
+def test_a_result_names_its_item_as_the_stock_verbs_do(capsys):
+    bare = {**BULK, "serial": "Q361", "part_detail": {"name": "WIDGET", "IPN": None}}
+    run(FakeClient(**{**TESTED, "stock/605/": bare}), "test", "add", "pk:605", "pk:57", "--pass")
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "target:  stock Q361 (WIDGET), template 57 Leak test")

@@ -5,7 +5,7 @@ from unittest import mock
 
 import pytest
 import requests
-from support import Recorder, refusal, sent
+from support import Recorder, applied, refusal, sent
 
 from inventree_cli import ApiError
 from inventree_cli.testing import FakeClient, refused, run
@@ -32,6 +32,55 @@ def test_a_code_nothing_answers_to():
 def test_linking_a_barcode():
     assert sent("barcode", "link", "part", "pk:405", "abc", data={"part/405/": PART}) == (
         "barcode.link", "POST", "barcode/link/", {"barcode": "abc", "part": 405})
+
+
+KINDS = [
+    ("stock", "stock/405/", {"pk": 405, "serial": "Q380"}, "stockitem"),
+    ("location", "stock/location/405/", {"pk": 405, "pathstring": "Stores/Shelf"},
+     "stocklocation"),
+    ("company", "company/405/", {"pk": 405, "name": "Acme"}, "company"),
+    ("po", "order/po/405/", {"pk": 405, "reference": "PO-0008"}, "purchaseorder"),
+    ("so", "order/so/405/", {"pk": 405, "reference": "SO-0015"}, "salesorder"),
+    ("ro", "order/ro/405/", {"pk": 405, "reference": "RMA-0015"}, "returnorder"),
+    ("to", "order/transfer-order/405/", {"pk": 405, "reference": "TO-0011"}, "transferorder"),
+    ("build", "build/405/", {"pk": 405, "reference": "BO-0018"}, "build"),
+]
+LABELS = {"stock": "stock Q380 (pk 405)", "location": "location Stores/Shelf (pk 405)",
+          "company": "company Acme (pk 405)", "po": "po PO-0008 (pk 405)",
+          "so": "so SO-0015 (pk 405)", "ro": "ro RMA-0015 (pk 405)",
+          "to": "to TO-0011 (pk 405)", "build": "build BO-0018 (pk 405)"}
+# the server links no barcode to a company
+SCANNED = [k for k in KINDS if k[0] != "company"]
+
+
+@pytest.mark.parametrize("kind, url, record, model", SCANNED)
+def test_each_kind_is_linked_under_the_servers_name_for_it(kind, url, record, model, capsys):
+    record = {**record, "barcode_hash": ""}
+    assert sent("barcode", "link", kind, "pk:405", "abc", data={url: record}) == (
+        "barcode.link", "POST", "barcode/link/", {"barcode": "abc", model: 405})
+    assert capsys.readouterr().out.splitlines()[0] == (
+        f"target:  {LABELS[kind]}: custom barcode 'abc'")
+
+
+@pytest.mark.parametrize("kind, url, record, model", SCANNED)
+def test_an_applied_link_logs_the_record_either_side(kind, url, record, model, monkeypatch):
+    record = {**record, "barcode_hash": ""}
+    linked = {**record, "barcode_hash": "0f"}
+    answer = {"success": f"Assigned barcode to {model} instance", model: {"pk": 405},
+              "barcode_data": "abc", "barcode_hash": "0f"}
+    c = applied(monkeypatch, "barcode", "link", kind, "pk:405", "abc", data={url: record},
+                answer=answer, after={url: linked})
+    assert c.sent == [("POST", "barcode/link/", {"barcode": "abc", model: 405}, {})]
+    (entry,) = c.logged
+    assert (entry["before"], entry["after"], entry["result_pks"]) == (record, linked, [405])
+
+
+def test_a_company_takes_no_barcode(capsys):
+    with pytest.raises(SystemExit):
+        run(FakeClient(), "barcode", "link", "company", "pk:405", "abc")
+    # argparse lists the choices differently from one Python version to the next
+    assert capsys.readouterr().err.splitlines()[-1].startswith(
+        "inventree-cli barcode link: error: argument kind: invalid choice: 'company' (")
 
 
 def test_a_code_from_a_supplier_plugin_can_still_be_linked():
@@ -62,8 +111,10 @@ def test_a_code_the_record_already_answers_to_is_not_sent(capsys):
     assert policy.seen == []
 
 
-def tagged(tags):
-    return {"part/405/": lambda **params: {**PART, "tags": tags} if params else PART}
+def tagged(tags, url="part/405/", record=PART):
+    # the tags are returned only when asked for
+    return {url: lambda **params: {**record, "tags": tags} if params == {"tags": "true"}
+            else record}
 
 
 def test_adding_a_tag_keeps_the_others():
@@ -88,6 +139,28 @@ def test_unknown_tags_are_never_overwritten():
 def test_showing_tags(capsys):
     run(FakeClient(**tagged(["a", "b"])), "tag", "show", "part", "pk:405")
     assert capsys.readouterr().out == "part WIDGET-A (pk 405): a, b\n"
+
+
+@pytest.mark.parametrize("kind, url, record, model", KINDS)
+def test_each_kind_shows_and_takes_tags(kind, url, record, model, capsys):
+    data = tagged(["stocked"], url, record)
+    run(FakeClient(**data), "tag", "show", kind, "pk:405")
+    assert capsys.readouterr().out == f"{LABELS[kind]}: stocked\n"
+    assert sent("tag", "add", kind, "pk:405", "spare", data=data) == (
+        "tag.add", "PATCH", url, {"tags": ["stocked", "spare"]})
+    assert capsys.readouterr().out.splitlines()[0] == (
+        f"target:  {LABELS[kind]}: add tag(s) spare")
+
+
+@pytest.mark.parametrize("kind, url, record, model", KINDS)
+def test_an_applied_tag_logs_the_tags_either_side(kind, url, record, model, monkeypatch):
+    before, after = {**record, "tags": ["stocked"]}, {**record, "tags": ["stocked", "spare"]}
+    c = applied(monkeypatch, "tag", "add", kind, "pk:405", "spare",
+                data={**tagged(["stocked"], url, record), f"{url}?tags=true": before},
+                answer=after, after={f"{url}?tags=true": after})
+    assert c.sent == [("PATCH", url, {"tags": ["stocked", "spare"]}, {})]
+    (entry,) = c.logged
+    assert (entry["before"], entry["after"], entry["result_pks"]) == (before, after, [405])
 
 
 def test_listing_tags_of_one_kind():

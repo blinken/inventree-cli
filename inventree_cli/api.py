@@ -172,10 +172,11 @@ class Client:
             offset += len(results)
             if not results or offset >= total:
                 break
+        out = out[:limit]  # the last page may run past the limit
         if total is not None and total > len(out):
             print(f"warning: {total} results, showing {len(out)} "
                   f"(raise --limit)", file=sys.stderr)
-        return out[:limit]
+        return out
 
     def scan(self, barcode: str) -> dict | None:
         """What a barcode identifies, or None. The server takes the lookup

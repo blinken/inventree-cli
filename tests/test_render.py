@@ -3,8 +3,9 @@
 from pathlib import Path
 
 import pytest
-from support import Recorder, refusal, sent
+from support import Recorder, applied, refusal, sent
 
+from inventree_cli import CliError
 from inventree_cli.testing import FakeClient, run
 
 PART = {"pk": 405, "name": "WIDGET-A"}
@@ -67,6 +68,7 @@ def test_a_report_uses_the_default_template_for_the_record(argv, data, template,
 def test_an_applied_report_is_saved_under_a_safe_name(tmp_path, monkeypatch):
     class Rendered(FakeClient):
         def write(self, method, url, payload, **kw):
+            super().write(method, url, payload, **kw)
             return {"pk": 142, "complete": True, "output": "/media/data_output/a.pdf"}
 
         def download(self, url, destination):
@@ -92,6 +94,7 @@ def test_the_copy_attached_to_an_order_is_told_which_order(tmp_path, monkeypatch
     class Rendered(FakeClient):
         def write(self, method, url, payload, **kw):
             contexts.append((url, kw.get("context")))
+            super().write(method, url, payload, **kw)
             return {"pk": 142, "complete": True, "output": "/media/data_output/a.pdf"}
 
         def download(self, url, destination):
@@ -103,3 +106,36 @@ def test_the_copy_attached_to_an_order_is_told_which_order(tmp_path, monkeypatch
                     "report/template/": templates("InvenTree Purchase Order")})
     run(c, "po", "pdf", "pk:78", "--apply")
     assert contexts == [("report/print/", {"po": order}), ("attachment/", {"po": order})]
+
+
+RENDERING = {"pk": 142, "complete": False, "output": None, "errors": None}
+RENDERED = {**RENDERING, "complete": True, "output": "/media/data_output/a.pdf"}
+REPORT = {"order/so/78/": SO, "report/template/": templates("InvenTree Sales Order")}
+
+
+@pytest.mark.parametrize("argv, data, request_, saved", [
+    (("so", "pdf", "pk:78"), REPORT,
+     ("POST", "report/print/", {"template": 1, "items": [78]}, {}), "SalesOrder-SO-0016.pdf"),
+    (("part", "label", "pk:405", "--template", "Small"),
+     {"part/405/": PART, "label/template/": templates("Small")},
+     ("POST", "label/print/", {"template": 1, "plugin": "inventreelabel", "items": [405]}, {}),
+     "part-labels_405.pdf"),
+])
+def test_an_applied_render_is_saved_once_the_server_has_finished(argv, data, request_, saved,
+                                                                 monkeypatch, capsys):
+    c = applied(monkeypatch, *argv, data={**data, "data-output/142/": RENDERED},
+                answer=RENDERING)
+    assert c.sent == [request_]
+    assert [entry.get("task") for entry in c.logged] == ["waiting", None]
+    c.api.downloadFile.assert_called_once_with("/media/data_output/a.pdf", saved,
+                                               overwrite=True)
+    assert capsys.readouterr().out.splitlines()[-2:] == ["applied: pk 142", f"wrote {saved}"]
+
+
+def test_a_render_the_server_has_not_finished_is_not_saved(monkeypatch):
+    monkeypatch.setattr(FakeClient, "wait_seconds", 0)
+    with pytest.raises(CliError) as e:
+        applied(monkeypatch, "so", "pdf", "pk:78",
+                data={**REPORT, "data-output/142/": RENDERING}, answer=RENDERING)
+    assert str(e.value) == ("report output 142 has no file: the server has not finished it, "
+                            "so check before printing again")

@@ -152,7 +152,7 @@ def add_line(c, a):
             {"order": order["pk"], "part": part["pk"], "quantity": a.quantity,
              "notes": a.notes},
             target=f"{_label(order)}: {a.quantity:g} of {part.get('name')}",
-            context={"to": order, "part": part})
+            record_url=_url(order), context={"to": order, "part": part})
 
 
 def issue(c, a):

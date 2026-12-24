@@ -1,5 +1,8 @@
 """Run a command against canned server answers and see what it would send."""
 
+from unittest import mock
+
+from inventree_cli import api
 from inventree_cli.policy import Policy
 from inventree_cli.testing import FakeClient, refused, run
 
@@ -23,3 +26,39 @@ def sent(*argv, data=None, config=None):
 
 def refusal(*argv, data=None) -> str:
     return refused(FakeClient(**(data or {})), *argv)
+
+
+def applied(monkeypatch, *argv, data=None, answer=None, after=None):
+    """Run a command with --apply against canned answers, which `after`
+    replaces once a write is sent. `answer` is what the server says to
+    each write: a value, or a function of the payload. The client returned
+    holds each request as `sent`, a file as its bytes, and each log entry
+    as `logged`, less its time, user and command line."""
+    c = FakeClient(**(data or {}))
+    c.apply, c.api, c.sent, c.logged = True, mock.Mock(), [], []
+    monkeypatch.setattr(api, "append_log", lambda path, entry: c.logged.append(
+        {k: v for k, v in entry.items() if k not in ("time", "user", "argv")}))
+
+    def request(url, json, files, method, params):
+        assert params == {"format": "json"}
+        c.sent.append((method, url, json,
+                       {k: (name, f.read()) for k, (name, f) in files.items()}))
+        c.data.update(after or {})
+        return mock.Mock(**{"json.return_value": answer(json) if callable(answer) else answer})
+
+    c.api.request.side_effect = request
+    c.api.get.side_effect = lambda url: c.data.get(url)
+    run(c, *argv, "--apply")
+    return c
+
+
+def next_reference(monkeypatch, known):
+    """The server offers the next reference as the field's default. Only
+    the answer is replaced: conftest still holds the path to the schema."""
+    held = FakeClient.options
+
+    def options(self, url):
+        held(self, url)
+        return {"actions": {"POST": {"reference": {"default": known[url]}}}}
+
+    monkeypatch.setattr(FakeClient, "options", options)

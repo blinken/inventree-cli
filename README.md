@@ -112,12 +112,13 @@ back by hand.
 A bare value is matched on the record's natural key first: a part's
 exact IPN or name, a stock item's serial, a supplier part's SKU, an
 order's reference (`42` reads as `PO-42` for `po`), a company's
-name, a location's name or path, a test template's key or name. Only a
-value that names nothing is tried as a database pk. A value that names
-one record and is the pk of another is refused as ambiguous, because
-supplier order codes and part numbers are often all digits. The
-prefixes `pk:`, `serial:`, `ipn:`, `name:`, `sku:`, `ref:` and `key:`
-force a reading. The tool never guesses between two matches.
+name or a part of it, a location's name or path, a part category's name or path, a test
+template's key or name. Only a value that names nothing is tried as a
+database pk. A value that names one record and is the pk of another is
+refused as ambiguous, because supplier order codes and part numbers are
+often all digits. The prefixes `pk:`, `serial:`, `ipn:`, `name:`,
+`sku:`, `ref:` and `key:` force a reading. The tool never guesses
+between two matches, and an empty reference is refused.
 
 ## Read verbs
 
@@ -179,7 +180,7 @@ Each is a dry run unless `--apply` is given.
 | `part stocktake <ref>` | part active; one entry a day; stocktake turned on in the server settings |
 | `part set-description <ref> --description "…"` | not empty, 250 characters at most |
 | `part set-ipn <ref> --ipn X` | the part has no IPN yet; no other part uses it |
-| `part param-set <ref> --name N --value V` | the parameter template exists; creates or replaces |
+| `part param-set <ref> --name N --value V` | the parameter template exists; creates or replaces. A checkbox parameter takes only `1`, `y`, `yes`, `t`, `true`, `ok`, `on` or `0`, `n`, `no`, `f`, `false`, `off`, in upper or lower case, and is sent as `True` or `False`: the server would save any other text as `False` |
 | `part set-testable <ref>` | part active, not a template or virtual |
 | `part attach <ref> <file>` | as `company attach` |
 | `part template-add <part> --name "…" [flags] [--choices a,b]` | part is testable; no template of that name or key |
@@ -307,7 +308,7 @@ removal. The server checks little of this itself, so the tool does.
 | `build issue <ref>` | build Pending or On Hold |
 | `build add-outputs <ref> --serials S,S` | build in Production; serials not in use; no more outputs than the build has room for |
 | `build allocate <ref> --line L --stock S [--quantity N] [--output O]` | item is the line's part, or a variant where the line allows one, in stock and OK; never more than the item has free or the line still needs (consumed stock counts); a trackable line needs `--output`, and takes the BOM quantity times its pieces for that output |
-| `build auto-allocate <ref>`, `build unallocate <ref> --line L` | build open; `unallocate` on a trackable line needs `--output`. `auto-allocate` is refused while any stock it could draw on is not OK, as the server would also take Attention, Damaged and Returned stock |
+| `build auto-allocate <ref>`, `build unallocate <ref> --line L [--output O]` | build open. `unallocate` removes the line's allocations for the output given, or those with no output when none is given, says how many and how much, and reports "no change" where there are none. Without `--output`, a trackable line is refused unless it holds allocations with no output. `auto-allocate` is refused while any stock it could draw on is not OK, as the server would also take Attention, Damaged and Returned stock |
 | `build set <ref> [--title] [--target] [--priority] [--destination]` | build not closed |
 | `build set-allocation <ref> --allocation PK --quantity N` | within what the item has free and the line needs; not a trackable line |
 | `build consume <ref> --line L` | build in Production; line untracked and allocated |

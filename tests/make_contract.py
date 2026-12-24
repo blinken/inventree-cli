@@ -12,7 +12,7 @@ from pathlib import Path
 
 PREFIXES = ("attachment", "audit", "background-task", "barcode", "bom", "build", "company", "data-output",
             "generic", "label", "note", "order", "parameter", "part", "pricing", "project-code",
-            "report", "stock", "tag", "units", "user/me", "user/owner")
+            "report", "settings/global", "stock", "tag", "units", "user/me", "user/owner")
 
 
 def main(schema_file):

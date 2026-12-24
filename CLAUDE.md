@@ -99,6 +99,7 @@ comments, help text, commit messages and this file.
 | `tests/test_config.py` | configuration from the environment |
 | `tests/test_records.py` | barcodes, tags and notes |
 | `tests/test_render.py` | labels and report PDFs |
+| `tests/test_resolve.py` | references: each kind of record by pk, natural key and bare number, and the refusals |
 | `tests/test_policy.py` | what a policy is told; where policy or defaults change behaviour |
 | `tests/test_shipments.py` | shipment life cycle, order completion, concessions |
 | `tests/test_to.py` | transfer orders |

@@ -2,14 +2,17 @@
 concession rule (validate.py).
 
 Each refusal asserts the whole message, so a rule that changes meaning or
-is quietly dropped fails here."""
+is quietly dropped fails here. The last section runs the order's own verbs
+(set, create, add-line, issue) through the command."""
 
 import datetime as dt
 
 import pytest
+from support import Recorder, applied, refusal, sent
 
 from inventree_cli import CliError
 from inventree_cli import validate as v
+from inventree_cli.testing import FakeClient, run
 
 TODAY = dt.date(2003, 9, 23)
 
@@ -385,3 +388,104 @@ def test_summarise_allocations():
     assert v.summarise_allocations([alloc("a", 55), alloc("b", 65)]) == \
         "1 Damaged, 1 Rejected"
     assert v.summarise_allocations([]) == ""
+
+
+# -- header, lines and issue, through the command -------------------------
+
+GLOBEX = {"pk": 532, "name": "Globex", "is_customer": True, "active": True}
+GADGET = {"pk": 435, "name": "GADGET-A", "active": True, "salable": True}
+CODES = [{"pk": 301, "code": "P-1"}, {"pk": 302, "code": "P-2"}]
+SO_LINE = {"pk": 81, "order": 72, "part": 435, "quantity": 7}
+
+
+def server(order={}, **more):
+    return {"order/so/72/": {**SO, **order}, "part/435/": GADGET, "company/532/": GLOBEX,
+            "project-code/": CODES, "order/so-line/": [SO_LINE], **more}
+
+
+SET = ("so", "set", "pk:72")
+ADD_LINE = ("so", "add-line", "pk:72", "--part", "pk:435", "--quantity")
+ISSUE = ("so", "issue", "pk:72")
+CREATE = ("so", "create", "--customer", "pk:532", "--reference", "SO-0013", "--project-code")
+
+
+def test_so_set_sends_only_what_differs(capsys):
+    assert sent(*SET, "--description", "Spares", "--target", "2999-01-01",
+                "--customer-reference", "GLX-0007",
+                data=server({"description": "Spares"})) == (
+        "so.set", "PATCH", "order/so/72/",
+        {"target_date": "2999-01-01", "customer_reference": "GLX-0007"})
+    assert capsys.readouterr().out.splitlines()[:3] == [
+        "target_date: None -> '2999-01-01'", "customer_reference: None -> 'GLX-0007'",
+        "target:  SO SO-0012: target_date, customer_reference"]
+
+
+def test_so_set_that_changes_nothing_is_not_sent(capsys):
+    policy = Recorder()
+    run(FakeClient(policy, **server({"description": "Spares"})), *SET,
+        "--description", " Spares ")
+    assert policy.seen == []
+    assert capsys.readouterr().out == "no change: SO-0012 already reads as given\n"
+
+
+@pytest.mark.parametrize("given", ["P-2", "302"])
+def test_so_create_takes_a_project_code_by_label_or_pk(given):
+    assert sent(*CREATE, given, data=server()) == (
+        "so.create", "POST", "order/so/",
+        {"customer": 532, "reference": "SO-0013", "description": "",
+         "customer_reference": "", "responsible": 1, "project_code": 302})
+
+
+def test_so_add_line(capsys):
+    assert sent(*ADD_LINE, "2", data=server()) == (
+        "so.add-line", "POST", "order/so-line/", {"order": 72, "part": 435, "quantity": 2.0})
+    assert capsys.readouterr().out.splitlines()[0] == "target:  SO SO-0012: line GADGET-A x 2"
+    assert sent(*ADD_LINE, "2", "--price", "12.5", "--currency", "GBP", data=server())[3] == {
+        "order": 72, "part": 435, "quantity": 2.0, "sale_price": 12.5,
+        "sale_price_currency": "GBP"}
+
+
+def test_so_issue(capsys):
+    client = FakeClient(Recorder(), **server({"status": 10}))
+    run(client, *ISSUE)
+    assert client.lists == [("order/so-line/", {"order": 72})]
+    (event, given), = client.policy.seen
+    assert (event, given["method"], given["url"], given["payload"]) == (
+        "so.issue", "POST", "order/so/72/issue/", {})
+    assert capsys.readouterr().out.splitlines()[0] == "target:  SO SO-0012 -> In Progress"
+
+
+@pytest.mark.parametrize("argv, change, message", [
+    (SET, {}, "nothing to set"),
+    ((*SET, "--description", "Spares"), {"order": {"status": 30}},
+     "SO SO-0012 is Complete; it can only be edited while Pending, In Progress or On Hold"),
+    ((*CREATE, "P-9"), {}, "project code 'P-9' matches 0 codes"),
+    ((*CREATE, "302"), {"project-code/": [*CODES, {"pk": 303, "code": "302"}]},
+     "project code '302' matches 2 codes"),
+    ((*ADD_LINE, "2", "--price", "-1"), {}, "price must not be negative"),
+    ((*ADD_LINE, "2"), {"order": {"status": 30}},
+     "SO SO-0012 is Complete; lines are added while Pending, In Progress or On Hold"),
+    (ISSUE, {}, "SO SO-0012 is In Progress; only a Pending or On Hold order can be issued"),
+    (ISSUE, {"order": {"status": 10}, "order/so-line/": []}, "SO SO-0012 has no lines"),
+])
+def test_so_writes_that_are_refused(argv, change, message):
+    assert refusal(*argv, data=server(**change)) == message
+
+
+@pytest.mark.parametrize("argv, status, answer, wrote, printed", [
+    ((*SET, "--description", "Spares"), 15, {"pk": 72, "description": "Spares"},
+     ("PATCH", "order/so/72/", {"description": "Spares"}), "applied: pk 72"),
+    ((*ADD_LINE, "2"), 15, {"pk": 82, "order": 72},
+     ("POST", "order/so-line/", {"order": 72, "part": 435, "quantity": 2.0}),
+     "applied: pk 82"),
+    (ISSUE, 10, {}, ("POST", "order/so/72/issue/", {}), "applied: pk 72"),
+])
+def test_an_applied_so_write_logs_the_order_either_side(argv, status, answer, wrote, printed,
+                                                         monkeypatch, capsys):
+    before = {**SO, "status": status}
+    after = {**before, "status_text": "as the server has it afterwards"}
+    c = applied(monkeypatch, *argv, data=server({"status": status}), answer=answer,
+                after={"order/so/72/": after})
+    assert c.sent == [(*wrote, {})]
+    assert [(e["before"], e["after"]) for e in c.logged] == [(before, after)]
+    assert capsys.readouterr().out.splitlines()[-1] == printed

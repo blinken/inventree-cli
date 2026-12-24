@@ -11,13 +11,25 @@ import pytest
 from inventree_cli.testing import FakeClient
 
 CONTRACT = json.loads(Path(__file__).with_name("api_570.json").read_text())
+PATHS = {key.split(" ")[1] for key in CONTRACT}
+
+
+def published(url: str) -> str:
+    """The path as the schema writes it. A record is named by its pk, and
+    a setting by its key, which the schema does not list."""
+    path = re.sub(r"(?<=/)[0-9]+(?=/)", "{}", url.split("?")[0])
+    return re.sub(r"^(settings/global/)\w+(?=/$)", r"\1{}", path)
 
 
 def operation(method: str, url: str):
-    path = url.split("?")[0]
-    key = f"{method} {re.sub(r'(?<=/)[0-9]+(?=/)', '{}', path)}"
+    key = f"{method} {published(url)}"
     assert key in CONTRACT, f"the server has no {key}"
     return key, CONTRACT[key]
+
+
+def check_path(url: str):
+    """OPTIONS is not in the schema, so only the path can be held to it."""
+    assert published(url) in PATHS, f"the server has no {published(url)}"
 
 
 def check_query(url: str, params: dict):
@@ -45,10 +57,19 @@ def check_body(method: str, url: str, payload: dict, fields: dict | None = None)
                 check_body(method, f"{key} {name}[]", entry, fields[name])
 
 
+def check_write(method: str, url: str, payload: dict, record_url=None):
+    """A test client that answers a write itself calls this, so that what
+    it is sent is held to the schema all the same."""
+    check_body(method, url, payload)
+    for u in record_url if isinstance(record_url, list) else [record_url] if record_url else []:
+        check_query(u, {})
+
+
 @pytest.fixture(autouse=True)
 def hold_to_the_schema(monkeypatch):
     real_list, real_get, real_write = FakeClient.list, FakeClient.get, FakeClient.write
-    real_scan = FakeClient.scan
+    real_scan, real_get_or_none = FakeClient.scan, FakeClient.get_or_none
+    real_options = FakeClient.options
 
     def scan(self, barcode):
         check_body("POST", "barcode/", {"barcode": barcode})
@@ -62,11 +83,16 @@ def hold_to_the_schema(monkeypatch):
         check_query(url, params)
         return real_get(self, url, **params)
 
+    def get_or_none(self, url):
+        check_query(url, {})
+        return real_get_or_none(self, url)
+
+    def options(self, url):
+        check_path(url)
+        return real_options(self, url)
+
     def write(self, method, url, payload, **kw):
-        check_body(method, url, payload)
-        record = kw.get("record_url")
-        for u in record if isinstance(record, list) else [record] if record else []:
-            check_query(u, {})
+        check_write(method, url, payload, kw.get("record_url"))
         # these only run with --apply; run them here so that they cannot rot
         for hook in ("created", "done"):
             if kw.get(hook):
@@ -77,3 +103,5 @@ def hold_to_the_schema(monkeypatch):
     monkeypatch.setattr(FakeClient, "get", get)
     monkeypatch.setattr(FakeClient, "write", write)
     monkeypatch.setattr(FakeClient, "scan", scan)
+    monkeypatch.setattr(FakeClient, "get_or_none", get_or_none)
+    monkeypatch.setattr(FakeClient, "options", options)

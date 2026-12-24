@@ -1,5 +1,8 @@
+from urllib.parse import urlencode
+
 from . import CliError, resolve, validate
 from . import common as common_steps
+from .cmd_stock.shared import label_of
 from .output import emit_json, kv, table
 
 COLS = [("pk", "pk", 6), ("ref", "reference", 9), ("part", "part_name", 30),
@@ -330,21 +333,35 @@ def unallocate(c, a):
     b = resolve.build(c, a.ref)
     validate.check_build_open(b)
     line = _line(c, b, a.line)
-    validate.check_unallocate(line, a.output)
     payload = {"build_line": line["pk"]}
+    out = None
     if a.output:
         out = resolve.stock(c, a.output)
         validate.check_build_output(b, out)
         payload["output"] = out["pk"]
-    if not line.get("allocated"):
-        print(f"no change: line {line['pk']} has nothing allocated")
+    # The line's total says nothing of which output each allocation is for,
+    # so what the request would remove is read rather than assumed. The same
+    # query is logged either side of the write, so the log holds those rows
+    # and no others.
+    query = {"build": b["pk"], "build_line": line["pk"],
+             "output": out["pk"] if out else "null"}
+    doomed = validate.allocations_removed(
+        line, out, c.list("build/item/", limit=500, **query))
+    validate.check_unallocate(line, a.output, doomed)
+    name = f"line {line['pk']} {(line.get('part_detail') or {}).get('name')}"
+    where = f" for output {label_of(out)}" if out else ""
+    if not doomed:
+        held = validate.exact(line.get("allocated"))
+        if held:
+            where = (where or " without an output") + \
+                f"; `build allocations` shows the {held:g} it has"
+        print(f"no change: {name} has nothing allocated{where}")
         return
-    what = (f"what output pk {payload['output']} has allocated on"
-            if "output" in payload else f"{line['allocated']:g} allocated to")
+    total = validate.exact(sum(float(al.get("quantity") or 0) for al in doomed))
     c.write("POST", f"build/{b['pk']}/unallocate/", payload,
-            target=f"{_label(b)}: remove {what} line "
-                   f"{line['pk']} {(line.get('part_detail') or {}).get('name')}",
-            record_url=f"build/item/?build={b['pk']}&limit=500")
+            target=f"{_label(b)}: remove {len(doomed)} allocation(s) totalling "
+                   f"{total:g} from {name}{where}",
+            record_url="build/item/?" + urlencode({**query, "limit": 500}))
 
 
 def show(c, a):

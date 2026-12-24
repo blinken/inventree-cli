@@ -1,6 +1,7 @@
 """The single write path (api.Client.write): a dry run sends nothing, only
 POST and PATCH are possible, and an applied write is logged with the
-record before and after."""
+record before and after. Then the client's own reads: a list a page at a
+time, and OPTIONS."""
 
 import argparse
 import pathlib
@@ -416,3 +417,112 @@ def test_a_lost_connection_is_an_error_not_a_traceback(read):
     with pytest.raises(ApiError) as e:
         getattr(c, read)("part/401/")
     assert str(e.value) == "GET part/401/: ConnectionError"
+
+
+ROWS = [{"pk": n} for n in range(1, 251)]
+
+
+def listing(total):
+    """A client whose server holds the first `total` of ROWS and pages them
+    as InvenTree does."""
+    def get(url, params):
+        start = params["offset"]
+        return {"count": total, "next": None, "previous": None,
+                "results": ROWS[:total][start:start + params["limit"]]}
+
+    c = client(False)
+    c.api.get.side_effect = get
+    return c
+
+
+def test_a_list_is_read_a_page_at_a_time_and_joined(capsys):
+    c = listing(250)
+    assert c.list("part/", limit=500, IPN="WIDGET-01") == ROWS
+    assert c.api.get.call_args_list == [
+        mock.call("part/", params={"limit": 100, "offset": offset, "IPN": "WIDGET-01"})
+        for offset in (0, 100, 200)]
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("total, limit, asked, warning", [
+    (250, 20, [(20, 0)], "warning: 250 results, showing 20 (raise --limit)\n"),
+    (250, 100, [(100, 0)], "warning: 250 results, showing 100 (raise --limit)\n"),
+    # the second page runs past the limit
+    (250, 150, [(100, 0), (100, 100)], "warning: 250 results, showing 150 (raise --limit)\n"),
+    (180, 150, [(100, 0), (100, 100)], "warning: 180 results, showing 150 (raise --limit)\n"),
+    (150, 150, [(100, 0), (100, 100)], ""),
+    (20, 20, [(20, 0)], ""),
+])
+def test_a_list_stops_at_the_limit_and_says_what_is_left_out(capsys, total, limit, asked,
+                                                             warning):
+    c = listing(total)
+    assert c.list("stock/", limit=limit) == ROWS[:limit]
+    assert c.api.get.call_args_list == [
+        mock.call("stock/", params={"limit": size, "offset": offset})
+        for size, offset in asked]
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", warning)
+
+
+def test_a_list_of_nothing_is_asked_for_once(capsys):
+    c = listing(0)
+    assert c.list("stock/", limit=50, serial="Q361") == []
+    c.api.get.assert_called_once_with(
+        "stock/", params={"limit": 50, "offset": 0, "serial": "Q361"})
+    assert capsys.readouterr().err == ""
+
+
+def test_an_endpoint_that_does_not_page_is_read_once(capsys):
+    """A few endpoints answer with a bare list whatever limit is asked."""
+    c = client(False)
+    c.api.get.return_value = [{"slug": "label-printer"}, {"slug": "scale"}]
+    assert c.list("machine/types/", limit=200) == [{"slug": "label-printer"},
+                                                   {"slug": "scale"}]
+    c.api.get.assert_called_once_with("machine/types/", params={"limit": 100, "offset": 0})
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("error, text", [
+    (requests.exceptions.ConnectionError("gone"), "ConnectionError"),
+    (requests.exceptions.HTTPError({"status_code": 500, "body": "Server Error"}),
+     "HTTP 500: Server Error"),
+])
+def test_a_list_lost_part_way_is_an_error_and_not_a_short_list(error, text):
+    c = client(False)
+    c.api.get.side_effect = [{"count": 250, "results": ROWS[:100]}, error]
+    with pytest.raises(ApiError) as e:
+        c.list("part/", limit=500)
+    assert str(e.value) == f"GET part/: {text}"
+    assert c.api.get.call_count == 2
+
+
+def test_options_asks_the_endpoint_what_it_takes():
+    c = client(False)
+    answer = {"name": "Purchase Order List",
+              "actions": {"POST": {"reference": {"default": "PO-0013"}}}}
+    c.api.request.return_value.json.return_value = answer
+    assert c.options("order/po/") == answer
+    c.api.request.assert_called_once_with("order/po/", method="OPTIONS")
+    assert c.api.get.call_args_list == []
+
+
+@pytest.mark.parametrize("error, text", [
+    (requests.exceptions.ConnectionError("gone"), "gone"),
+    (requests.exceptions.HTTPError({"status_code": 403, "body": "denied",
+                                    "headers": {"AUTHORIZATION": "Token t"}}),
+     "HTTP 403: denied"),
+])
+def test_options_refused_or_lost_is_an_error_without_the_token(error, text):
+    c = client(False)
+    c.api.request.side_effect = error
+    with pytest.raises(ApiError) as e:
+        c.options("order/po/")
+    assert str(e.value) == f"OPTIONS order/po/: {text}"
+
+
+def test_an_options_answer_that_is_not_json_is_an_error():
+    c = client(False)
+    c.api.request.return_value.json.side_effect = ValueError("no body")
+    with pytest.raises(ApiError) as e:
+        c.options("order/po/")
+    assert str(e.value) == "OPTIONS order/po/: non-JSON response"

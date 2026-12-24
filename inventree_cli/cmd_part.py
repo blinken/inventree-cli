@@ -214,8 +214,9 @@ def show(c, a):
 def list_(c, a):
     params = {}
     if a.category:
-        params["category"] = (a.category if a.category.isdigit()
-                              else resolve.category(c, a.category)["pk"])
+        # Resolved even when numeric: the server lists every part for a
+        # category pk it does not have (1.7.7 source, 2026-12-24).
+        params["category"] = resolve.category(c, a.category)["pk"]
     if a.active:
         params["active"] = "true"
     if a.inactive:
@@ -350,7 +351,7 @@ def param_set(c, a):
                       model_id=p["pk"])
     method, tpl, current = validate.check_param_set(a.name, a.value, templates,
                                                     existing)
-    value = a.value.strip()
+    value = validate.param_value(tpl, a.value)
     if not method:
         print(f"no change: {a.name} already reads {value!r}")
         return

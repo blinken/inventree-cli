@@ -6,11 +6,11 @@ test_shipments.py."""
 import argparse
 
 import pytest
+from conftest import check_write
 
 from inventree_cli import CliError, cmd_so, resolve
 from inventree_cli.__main__ import _common
-from inventree_cli.config import Config
-from inventree_cli.policy import Policy
+from inventree_cli.testing import FakeClient
 
 SO = {"pk": 72, "reference": "SO-0012", "status": 15, "issue_date": "2003-09-05",
       "customer": 531}
@@ -30,39 +30,39 @@ def item(serial, status=10, **kw):
 ALLOCS = [item("Q341"), item("Q342")]
 
 
-class Stub:
-    """Just enough of api.Client. `seq` maps a URL to the successive
+class Stub(FakeClient):
+    """A FakeClient that answers a write itself, so that an applied verb
+    can be followed without a server. `seq` maps a URL to the successive
     answers `get` gives; the last one repeats. `contexts` holds what each
-    write passed for the site policy."""
+    write passed for the site policy. A URL with no canned answer is a
+    mistake in the test, not an empty answer."""
 
     def __init__(self, apply=False, **data):
+        super().__init__(**{"order/so/shipment/": [SHIP], "order/so-allocation/": ALLOCS,
+                            "order/so-line/": [], "user/me/": USER, **data})
         self.apply = apply
-        self.config = Config(server="https://inventree.example", token="t", log=None)
-        self.policy = Policy()
         self.contexts = []
-        self.data = {"order/so/shipment/": [SHIP], "order/so-allocation/": ALLOCS,
-                     "order/so-line/": [], "user/me/": USER, **data}
         self.seq = {}
         self.writes = []
         self.gets = []
-        self.lists = []
 
     def get(self, url, **params):
         self.gets.append(url)
         if url in self.seq:
             answers = self.seq[url]
-            return answers.pop(0) if len(answers) > 1 else answers[0]
-        return self.data[url]
-
-    def get_or_none(self, url):
-        return self.data.get(url)
+            self.data[url] = answers.pop(0) if len(answers) > 1 else answers[0]
+        if url not in self.data:
+            raise KeyError(url)
+        return super().get(url, **params)
 
     def list(self, url, limit=200, **params):
-        self.lists.append((url, params))
-        return self.data[url]
+        if url not in self.data:
+            raise KeyError(url)
+        return super().list(url, limit=limit, **params)
 
     def write(self, method, url, payload, *, target, files=None, record_url=None,
               context=None):
+        check_write(method, url, payload, record_url)
         self.writes.append({"method": method, "url": url, "payload": payload,
                             "target": target, "record_url": record_url})
         self.contexts.append(context)
