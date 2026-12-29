@@ -77,6 +77,14 @@ def no_installed_policy(monkeypatch):
     monkeypatch.setattr(main_module, "entry_points", lambda group: [])
 
 
+@pytest.fixture(autouse=True)
+def no_settings_of_the_shell(monkeypatch):
+    """main() reads its settings from the environment, and those of whoever
+    runs the tests must not decide one here."""
+    for name in ("INVENTREE_API_TIMEOUT", "INVENTREE_CLI_WAIT", "INVENTREE_CLI_MAX_WRITES"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def of_this_command(client) -> list[str]:
     """What the command that a client is running has read with list(). Each
     command has parsed arguments of its own."""

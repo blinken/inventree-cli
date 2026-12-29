@@ -26,9 +26,9 @@ from inventree.api import InvenTreeAPI
 from urllib3.exceptions import NewConnectionError
 
 from . import ApiError, CliError, SentError, recent
-from .config import Config
+from .config import MAX_WRITES, WAIT, Config
 from .output import plain, printable, tell, writing
-from .policy import Policy
+from .policy import Policy, lifted
 from .validate import check_history_note, check_utf8
 
 try:
@@ -438,7 +438,7 @@ class Client:
         self.apply = apply
         self.argv = argv or sys.argv[1:]
         self.args = args  # parsed command line; names the write for the policy
-        self.wait_seconds = config.wait
+        self.wait_seconds = WAIT if config.wait is None else config.wait
         self.api = connect(config)
         self.api_version = self.api.api_version
 
@@ -913,7 +913,8 @@ class Client:
         event = self.event
         try:
             self.policy.check(event, client=self, args=self.args, method=method,
-                              url=url, payload=payload, **(context or {}))
+                              url=url, payload=payload, lifted=lifted(self.args),
+                              **(context or {}))
         except Exception as e:
             if isinstance(e, CliError) and not isinstance(e, ApiError):
                 if package:
@@ -958,7 +959,8 @@ class Client:
             again = recent.nothing_held_back(found, now) if size is not None else None
         if seen and not again and seen.taken != taken:
             again = recent.overtaken(found, now)
-        for reason in (again, recent.at_the_ceiling(found, self.config.max_writes, self.argv)):
+        most = MAX_WRITES if self.config.max_writes is None else self.config.max_writes
+        for reason in (again, recent.at_the_ceiling(found, most, self.argv)):
             if reason and self.apply:
                 raise CliError(f"{reason}. Nothing was sent")
             if reason:
@@ -1064,7 +1066,8 @@ def _no_log(path: Path, e: OSError, went: bool) -> ApiError:
     above = f" ({e.filename})" if e.filename and str(e.filename) != str(path) else ""
     return ApiError(f"cannot write the log {path}: {e.strerror or e}{above}; "
                     f"{'this request was not' if went else 'nothing was'} sent. "
-                    "INVENTREE_CLI_LOG can name another file, one that is kept")
+                    "Unless the set-up of this command names the log, INVENTREE_CLI_LOG can name "
+                    "another file, one that is kept")
 
 
 def check_log(path: Path | None, went: bool = False):

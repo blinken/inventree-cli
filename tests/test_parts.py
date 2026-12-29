@@ -1740,7 +1740,7 @@ def test_what_a_policy_is_told(argv, data, told, parts):
     (event, given), = policy.seen
     assert event == ".".join(argv[:2])
     assert {k: v for k, v in given.items()
-            if k not in ("client", "args", "method", "url", "payload")} == told
+            if k not in ("client", "args", "method", "url", "payload", "lifted")} == told
 
 
 def test_a_policy_is_told_the_part_a_file_goes_on(tmp_path):

@@ -409,7 +409,10 @@ def complete_outputs(c, a):
                    f"into {loc.get('pathstring')}, status OK{used}"
                    + (f"; {untested}" if untested else ""),
             record_url=[f"build/{b['pk']}/", *(f"stock/{o['pk']}/" for o in outputs), *logged],
-            context={"build": b, "outputs": outputs, "location": loc})
+            context={"build": b, "outputs": outputs, "location": loc,
+                     # which no required test has released: all or none, as
+                     # the tests are those of the part
+                     "untested": outputs if untested else []})
 
 
 def finish(c, a):

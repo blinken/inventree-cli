@@ -1198,7 +1198,7 @@ def test_what_a_policy_is_told_of_a_result_and_of_the_field_verbs(monkeypatch):
         run(FakeClient(policy, **data), *argv)
         (event, given), = policy.seen
         return event, {k: given[k] for k in given
-                       if k not in ("client", "args", "method", "url", "payload")}
+                       if k not in ("client", "args", "method", "url", "payload", "lifted")}
 
     assert told("test", "add", "pk:605", "pk:57", "--pass", data=TESTED) == (
         "test.add", {"item": BULK, "template": TEMPLATE, "results": []})
@@ -1222,7 +1222,7 @@ def test_what_a_policy_is_told_of_an_upload_and_a_label(tmp_path, monkeypatch):
     run(c, "stock", "attach", "pk:605", "trace.csv")
     run(c, "stock", "label", "pk:605", "pk:606", "--template", "Small")
     assert [(event, {k: given[k] for k in given
-                     if k not in ("client", "args", "method", "url", "payload")})
+                     if k not in ("client", "args", "method", "url", "payload", "lifted")})
             for event, given in policy.seen] == [
         ("stock.attach", {"item": BULK}),
         ("stock.label", {"items": [BULK, {**BULK, "pk": 606}]})]

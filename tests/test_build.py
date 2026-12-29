@@ -1024,6 +1024,7 @@ def test_outputs_are_completed_untested_where_no_test_is_required(capsys):
     run(c, *argv)
     assert [url for url, _ in c.lists] == ["stock/", "build/item/"]
     assert c.policy.seen[0][1]["payload"]["outputs"] == [{"output": 641}]
+    assert [o["pk"] for o in c.policy.seen[0][1]["untested"]] == [641]
     done = f"target:  {LABEL}: complete 1 output(s) Q361 into Stores/Shelf, status OK"
     assert said(capsys)[0] == f"{done}; the part has no required tests"
     # with none that is required, a fail is still said
@@ -1034,6 +1035,15 @@ def test_outputs_are_completed_untested_where_no_test_is_required(capsys):
     assert said(capsys)[:2] == [
         "warning: the latest result of Shake on output Q361 is a fail; that test is not required",
         f"{done}; the part has no required tests; 2 template(s) are optional or disabled"]
+
+
+def test_a_policy_is_told_of_no_untested_output_where_a_test_is_required():
+    c = FakeClient(Recorder(), **server(**{
+        "stock/": stock_of(Q361), "part/test-template/": [{**SHAKE, "required": True}],
+        "stock/test/": [{"pk": 5, "template": SHAKE["pk"], "result": True,
+                         "date": "2003-10-26"}]}))
+    run(c, "build", "complete-outputs", "pk:73", "--outputs", "Q361", "--location", "pk:203")
+    assert c.policy.seen[0][1]["untested"] == []
 
 
 def test_completing_outputs_says_which_and_logs_each(monkeypatch, capsys):
@@ -1723,7 +1733,7 @@ TOLD = [
     (["complete-outputs", "pk:73", "--outputs", "Q361", "--location", "pk:203"],
      server(**{"stock/": stock_of(Q361), "part/test-template/": TEMPLATES,
                "stock/test/": [result(1, True, "2003-10-26T01:10:00Z")]}),
-     {"build": BUILD, "outputs": [Q361], "location": SHELF}),
+     {"build": BUILD, "outputs": [Q361], "location": SHELF, "untested": []}),
     (["finish", "pk:73"], server(**{"build/73/": FINISHED}), {"build": FINISHED}),
     (["create", "--part", "pk:401", "--quantity", "1"], {"part/401/": ASSEMBLY},
      {"part": ASSEMBLY}),
@@ -1747,7 +1757,7 @@ def test_what_a_policy_is_told_of_a_build_write(argv, data, records, tmp_path, m
     run(FakeClient(policy, **data), "build", *argv)
     (event, given), = policy.seen
     assert event == f"build.{argv[0]}"
-    for name in ("client", "args", "method", "url", "payload"):
+    for name in ("client", "args", "method", "url", "payload", "lifted"):
         del given[name]
     assert given == records
 

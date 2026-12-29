@@ -9,6 +9,7 @@ work here."""
 
 import datetime as dt
 import json
+import math
 import os
 import re
 from collections import Counter
@@ -367,15 +368,16 @@ def overtaken(found: Recent, now: dt.datetime) -> str | None:
     return f"{before}, after this one was started. If this is a new one, run it again"
 
 
-def at_the_ceiling(found: Recent, most: int | None, argv: list) -> str | None:
+def at_the_ceiling(found: Recent, most: float, argv: list) -> str | None:
     """Why no more may be written now. `most` is the number of writes in
-    any 24 hours, None for any number. A tenth of them may carry a flag of
-    LIMITED. That more can be allowed is said to whoever runs this, and
+    any 24 hours, math.inf for any number. A tenth of them may carry a flag
+    of LIMITED. That more can be allowed is said to whoever runs this, and
     not how to an agent that has met the limit."""
-    if most is None:
+    if most == math.inf:
         return None
     if most == 0:
-        return "INVENTREE_CLI_MAX_WRITES is set to 0 here, which allows dry runs only"
+        return ("the ceiling on writes is 0 here (INVENTREE_CLI_MAX_WRITES, or the set-up of "
+                "this command), which allows dry runs only")
     if found.writes >= most:
         made, kind, limit = found.writes, "", f"{most} in that time"
     elif _is_limited(argv) and found.limited >= most // 10:
@@ -385,4 +387,4 @@ def at_the_ceiling(found: Recent, most: int | None, argv: list) -> str | None:
         return None
     return (f"{made} write{'' if made == 1 else 's'}{kind} applied in the last 24 hours, and "
             f"this tool makes at most {limit}. Whoever runs this decides whether more are "
-            "meant; INVENTREE_CLI_MAX_WRITES sets the number")
+            "meant; INVENTREE_CLI_MAX_WRITES, or the set-up of this command, sets the number")

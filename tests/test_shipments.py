@@ -1063,7 +1063,7 @@ def test_every_sales_order_write_tells_the_policy_what_it_resolved(argv, order, 
     (event, given), = client.policy.seen
     assert event == f"so.{argv[1]}"
     context = {k: v for k, v in given.items()
-               if k not in ("client", "args", "method", "url", "payload")}
+               if k not in ("client", "args", "method", "url", "payload", "lifted")}
     assert {k: [r["pk"] for r in v] if isinstance(v, list) else v["pk"]
             for k, v in context.items()} == told
 

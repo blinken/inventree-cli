@@ -6,6 +6,18 @@ approved supplier list, a field that must be filled in. Subclass Policy
 for those and pass an instance to main().
 """
 
+# The flags with which a command goes ahead where the tool would refuse it.
+# A policy is told which of them were given, so that a site can refuse one
+# that is newer than its rules. A flag of that kind belongs here from the
+# start: left out, it would pass every policy without a word.
+LIFTS = ("accept-short", "accept-status", "again", "allow-delete", "allow-open-lines",
+         "allow-over", "replace", "resend", "unchecked")
+
+
+def lifted(args) -> list[str]:
+    """The flags of LIFTS on a parsed command line."""
+    return [flag for flag in LIFTS if getattr(args, flag.replace("-", "_"), None)]
+
 
 class Policy:
     """The base class adds no rules."""
@@ -34,7 +46,8 @@ class Policy:
         and is reported as a failure of the policy.
 
         `event` is "<noun>.<verb>" as typed on the command line. `context`
-        holds the records the verb had already read from the server, under
-        the names the README lists per verb. `client` is there for a rule
+        holds `lifted`, the flags of LIFTS that were given, and the records
+        the verb had already read from the server, under the names the
+        README lists per verb. `client` is there for a rule
         that has to read something more.
         """

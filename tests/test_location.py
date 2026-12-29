@@ -63,7 +63,7 @@ def test_a_location_is_created_beside_one_under_one_or_at_the_top(flags, payload
         "location.create", "POST", "stock/location/",
         {"name": "Bin 1", "description": "", **payload})
     assert {k: v for k, v in given.items()
-            if k not in ("client", "args", "method", "url", "payload")} == context
+            if k not in ("client", "args", "method", "url", "payload", "lifted")} == context
     assert capsys.readouterr().out.splitlines()[0] == f"target:  new location 'Bin 1' {target}"
 
 

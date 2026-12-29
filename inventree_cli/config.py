@@ -2,7 +2,7 @@
 
 import math
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -12,6 +12,8 @@ from . import ApiError
 # honest work, such as a stocktake or an import, and far below what a loop
 # that runs all night would make.
 MAX_WRITES = 2000
+# Seconds to wait for work the server does in the background.
+WAIT = 60.0
 
 
 @dataclass
@@ -26,12 +28,13 @@ class Config:
     responsible: str | None = None
     # Stock states an instance has defined beyond InvenTree's own, by name.
     stock_status: dict[str, int] = field(default_factory=dict)
-    # Seconds to wait for the server's answer. None is the tool's own wait.
+    # Left as None, these three come from the environment (held_to), else
+    # are the tool's own: seconds to wait for the server's answer, seconds
+    # to wait for its work in the background, and applied writes in any 24
+    # hours, 0 for none and math.inf for any number.
     timeout: float | None = None
-    # Seconds to wait for work the server does in the background.
-    wait: float = 60.0
-    # Applied writes in any 24 hours; None for any number, 0 for none.
-    max_writes: int | None = MAX_WRITES
+    wait: float | None = None
+    max_writes: float | None = None
 
     @property
     def origin(self) -> str:
@@ -64,6 +67,21 @@ class Config:
             wait=_wait(env),
             max_writes=_max_writes(env))
 
+    def held_to(self, env) -> "Config":
+        """This configuration for whoever runs the command. main() asks for
+        it whatever Config a site has built, so that INVENTREE_API_TIMEOUT,
+        INVENTREE_CLI_WAIT and INVENTREE_CLI_MAX_WRITES count there too. Of
+        two ceilings the lower holds: neither the site nor the environment
+        lifts what the other has set. The log is the site's to name, since
+        that is where it looks for its records."""
+        ceilings = [n for n in (self.max_writes, _max_writes(env)) if n is not None]
+        timeout, wait = _seconds(env), _wait(env)
+        return replace(
+            self,
+            timeout=timeout if self.timeout is None else self.timeout,
+            wait=wait if self.wait is None else self.wait,
+            max_writes=min(ceilings, default=None))
+
 
 def _log_path(env) -> Path:
     """The home directory is asked for only where the path needs it: an
@@ -84,11 +102,13 @@ def _log_path(env) -> Path:
     return Path(state) / "inventree-cli" / "writes.jsonl"
 
 
-def _wait(env) -> float:
+def _wait(env) -> float | None:
     """0 is taken: a site may prefer to look for itself."""
     text = (env.get("INVENTREE_CLI_WAIT") or "").strip()
+    if not text:
+        return None
     try:
-        seconds = float(text) if text else Config.wait
+        seconds = float(text)
     except ValueError:
         seconds = math.nan
     if not (0 <= seconds < math.inf):
@@ -96,12 +116,12 @@ def _wait(env) -> float:
     return seconds
 
 
-def _max_writes(env) -> int | None:
+def _max_writes(env) -> float | None:
     text = (env.get("INVENTREE_CLI_MAX_WRITES") or "").strip()
-    if text.lower() == "none":
-        return None
     if not text:
-        return MAX_WRITES
+        return None
+    if text.lower() == "none":
+        return math.inf
     if not (text.isascii() and text.isdigit()):
         raise ApiError("INVENTREE_CLI_MAX_WRITES must be a whole number, 0 or more, or none, "
                        f"not {text!r}")

@@ -891,7 +891,7 @@ def told(*argv, data=None):
     run(FakeClient(policy, **(data or server())), *argv)
     (event, given), = policy.seen
     return {k: v for k, v in given.items()
-            if k not in ("client", "args", "method", "url", "payload")}
+            if k not in ("client", "args", "method", "url", "payload", "lifted")}
 
 
 def test_each_write_tells_the_policy_the_records_it_holds(tmp_path):

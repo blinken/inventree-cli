@@ -19,6 +19,10 @@ from inventree_cli.policy import Policy
 
 PACKAGE = pathlib.Path(api.__file__).parent
 
+# how the refusal of a write that cannot be logged ends
+OTHER_LOG = ("Unless the set-up of this command names the log, INVENTREE_CLI_LOG can name another "
+             "file, one that is kept")
+
 
 def client(apply, policy=None):
     c = Client.__new__(Client)  # no connection to the server
@@ -132,7 +136,7 @@ def test_the_policy_sees_every_write_with_what_the_verb_resolved():
             target="x", context={"shipment": shipment})
     assert policy.seen == [("so.shipment-ship", {
         "client": c, "args": c.args, "method": "POST",
-        "url": "order/so/shipment/91/ship/",
+        "url": "order/so/shipment/91/ship/", "lifted": [],
         "payload": {"shipment_date": "2003-09-09"}, "shipment": shipment})]
 
 
@@ -706,8 +710,7 @@ def test_a_write_that_cannot_be_logged_is_not_sent(tmp_path, capsys, how):
         c.write("POST", "stock/add/", {"items": [{"pk": 607, "quantity": 1}]}, target="x",
                 record_url="stock/607/")
     assert str(e.value) == (
-        f"cannot write the log {c.config.log}: {reason}; nothing was sent. INVENTREE_CLI_LOG "
-        "can name another file, one that is kept")
+        f"cannot write the log {c.config.log}: {reason}; nothing was sent. " + OTHER_LOG)
     assert e.value.exit_code == 2
     assert c.api.mock_calls == []
     assert "applied" not in capsys.readouterr().out
@@ -725,7 +728,7 @@ def test_a_log_that_would_not_be_kept_is_refused(tmp_path, how):
         c.write("POST", "stock/add/", {}, target="x")
     assert str(e.value) == (
         f"cannot write the log {c.config.log}: it is not a regular file, so nothing would be "
-        "kept; nothing was sent. INVENTREE_CLI_LOG can name another file, one that is kept")
+        "kept; nothing was sent. " + OTHER_LOG)
     assert (e.value.exit_code, c.api.mock_calls) == (2, [])
 
 
@@ -762,7 +765,7 @@ def test_a_write_the_log_has_no_room_for_is_not_sent(tmp_path, monkeypatch):
         c.write("PATCH", "stock/607/", {"batch": "B7"}, target="x")
     assert str(e.value) == (
         f"cannot write the log {c.config.log}: No space left on device; nothing was sent. "
-        "INVENTREE_CLI_LOG can name another file, one that is kept")
+        + OTHER_LOG)
     assert (type(e.value), c.went, c.api.mock_calls) == (ApiError, False, [])
 
 
@@ -787,7 +790,7 @@ def test_a_log_lost_between_two_requests_does_not_say_that_nothing_was_sent(tmp_
         c.write("POST", "company/part/", {}, target="x")
     assert str(e.value) == (
         f"cannot write the log {tmp_path}: Is a directory; this request was not sent. "
-        "INVENTREE_CLI_LOG can name another file, one that is kept")
+        + OTHER_LOG)
     assert (c.api.request.call_count, c.went) == (1, True)
 
 

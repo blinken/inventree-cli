@@ -289,6 +289,26 @@ def test_main_registers_the_stock_states_of_the_site(standard_states, connected)
             for event, given in seen] == [CHANGE]
 
 
+def test_main_holds_a_site_to_the_ceiling_in_the_environment(monkeypatch, connected):
+    """Set to 0, it lets whoever runs the site's command propose and not
+    write, whatever Config the site has built."""
+    monkeypatch.setenv("INVENTREE_CLI_MAX_WRITES", "0")
+    monkeypatch.setenv("INVENTREE_CLI_WAIT", "5")
+    client = connected(FakeClient())
+    for config in (PLAIN, lambda: PLAIN):
+        assert main(["demo", "go"], config=config, modules=noun(lambda c, a: None)) == 0
+        assert (client.config.max_writes, client.config.wait) == (0, 5.0)
+    assert (PLAIN.max_writes, PLAIN.wait) == (None, None)
+
+
+def test_a_setting_that_makes_no_sense_stops_a_sites_command_too(monkeypatch, connected, capsys):
+    monkeypatch.setenv("INVENTREE_CLI_WAIT", "long")
+    connected(FakeClient())
+    assert main(["demo", "go"], config=PLAIN, modules=noun(lambda c, a: None)) == 2
+    assert capsys.readouterr() == ("", "error: INVENTREE_CLI_WAIT must be a number of seconds, 0 "
+                                   "or more, not 'long'\n")
+
+
 def test_and_so_does_run_from_the_configuration_of_its_client(standard_states):
     assert sent(*STATUS, data={"stock/405/": ITEM}, config=SITE) == CHANGE
 

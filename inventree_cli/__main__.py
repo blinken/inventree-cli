@@ -190,7 +190,8 @@ def main(argv=None, *, config=None, policy=None, modules=None,
     A site with rules of its own calls this from its own entry point with
     a Policy subclass, and with `modules` extended by any nouns it adds.
     `config` is a Config or a function returning one; a function is only
-    called once the arguments have parsed, so --help needs no token.
+    called once the arguments have parsed, so --help needs no token. What
+    it leaves open, and a lower ceiling on writes, come from the environment.
     Without a `policy`, one that an installed package declares under the
     entry point group `inventree_cli.policy` is used.
 
@@ -222,7 +223,7 @@ def main(argv=None, *, config=None, policy=None, modules=None,
                 policy = _installed_policy()
             if callable(config):
                 config = config()
-            config = config or Config.from_environment()
+            config = (config or Config.from_environment()).held_to(os.environ)
             validate.add_stock_status(config.stock_status)
             c = Client(config, policy, apply=a.apply,
                        argv=argv or sys.argv[1:], args=a)

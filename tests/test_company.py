@@ -836,7 +836,7 @@ def told(*argv, data=None):
     policy = Recorder()
     run(FakeClient(policy, **(data or {})), *argv)
     return [(event, given["url"], {k: v for k, v in given.items()
-                                   if k not in ("client", "args", "method", "url", "payload")})
+                                   if k not in ("client", "args", "method", "url", "payload", "lifted")})
             for event, given in policy.seen]
 
 

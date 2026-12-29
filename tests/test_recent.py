@@ -4,6 +4,7 @@ got part of the way, and writes over the ceiling."""
 
 import datetime as dt
 import json
+import math
 from unittest import mock
 
 import pytest
@@ -486,27 +487,28 @@ def test_the_records_in_an_entry_are_not_parsed():
 
 # -- the ceiling -------------------------------------------------------------
 
+SETS = "; INVENTREE_CLI_MAX_WRITES, or the set-up of this command, sets the number"
+NONE_AT_ALL = ("the ceiling on writes is 0 here (INVENTREE_CLI_MAX_WRITES, or the set-up of this "
+               "command), which allows dry runs only")
 SPLIT = ["stock", "remove", "pk:7", "--allow-delete"]
 SHORT = ["so", "complete", "SO-0012", "--accept-short"]
 TENTH = ("200 writes with --allow-delete or --accept-short applied in the last 24 hours, and this "
          "tool makes at most 200 of those in that time, a tenth of its 2000 writes. Whoever runs "
-         "this decides whether more are meant; INVENTREE_CLI_MAX_WRITES sets the number")
+         "this decides whether more are meant" + SETS)
 
 
 @pytest.mark.parametrize("writes, limited, most, argv, reason", [
     (2000, 0, 2000, CREATE,
      "2000 writes applied in the last 24 hours, and this tool makes at most 2000 in that time. "
-     "Whoever runs this decides whether more are meant; INVENTREE_CLI_MAX_WRITES sets the "
-     "number"),
+     "Whoever runs this decides whether more are meant" + SETS),
     (1, 0, 1, CREATE,
      "1 write applied in the last 24 hours, and this tool makes at most 1 in that time. "
-     "Whoever runs this decides whether more are meant; INVENTREE_CLI_MAX_WRITES sets the "
-     "number"),
+     "Whoever runs this decides whether more are meant" + SETS),
     (900, 200, 2000, SPLIT, TENTH), (900, 200, 2000, SHORT, TENTH),
-    (0, 0, 0, CREATE, "INVENTREE_CLI_MAX_WRITES is set to 0 here, which allows dry runs only"),
+    (0, 0, 0, CREATE, NONE_AT_ALL),
     (1999, 1999, 2000, CREATE, None), (900, 199, 2000, SPLIT, None),
     (900, 199, 2000, SHORT, None),
-    (99999, 99999, None, SPLIT, None), (99999, 99999, None, SHORT, None),
+    (99999, 99999, math.inf, SPLIT, None), (99999, 99999, math.inf, SHORT, None),
 ])
 def test_the_ceiling_says_which_limit_it_was(writes, limited, most, argv, reason):
     found = recent.Recent(writes=writes, limited=limited)
@@ -544,8 +546,7 @@ DRY = "dry run; re-run with --apply to send\n"
 DOUBT = ("this command was sent at 10:42 and may have been applied. Check order/po/. If it was not "
          "applied, or if this is a new one, add --resend")
 FULL = ("2 writes applied in the last 24 hours, and this tool makes at most 2 in that time. "
-        "Whoever runs this decides whether more are meant; INVENTREE_CLI_MAX_WRITES sets the "
-        "number")
+        "Whoever runs this decides whether more are meant" + SETS)
 
 
 def test_the_same_command_is_not_sent_again_while_the_first_is_in_doubt(at_noon, capsys):
@@ -597,8 +598,7 @@ def test_resend_does_not_lift_the_ceiling(at_noon):
         create(c)
     assert str(e.value) == (
         "1 write applied in the last 24 hours, and this tool makes at most 1 in that time. "
-        "Whoever runs this decides whether more are meant; INVENTREE_CLI_MAX_WRITES sets the "
-        "number. Nothing was sent")
+        "Whoever runs this decides whether more are meant" + SETS + ". Nothing was sent")
     assert (e.value.exit_code, c.api.mock_calls) == (1, [])
 
 
@@ -681,9 +681,15 @@ def test_a_ceiling_of_zero_needs_no_log(at_noon):
     c.config.log = None
     with pytest.raises(CliError) as e:
         create(c)
-    assert str(e.value) == (
-        "INVENTREE_CLI_MAX_WRITES is set to 0 here, which allows dry runs only. Nothing was "
-        "sent")
+    assert str(e.value) == NONE_AT_ALL + ". Nothing was sent"
+
+
+def test_a_client_is_held_to_the_ceiling_where_nothing_sets_one(at_noon, monkeypatch):
+    monkeypatch.setattr(recent, "read", lambda *given: recent.Recent(writes=2000))
+    with pytest.raises(CliError) as e:
+        create(at_noon(entry(), most=None))
+    assert str(e.value).startswith("2000 writes applied in the last 24 hours, and this tool makes "
+                                   "at most 2000 in that time. ")
 
 
 def test_a_log_that_can_be_written_and_not_read_is_warned_about(at_noon, monkeypatch, capsys):
@@ -721,8 +727,7 @@ def test_the_two_flags_share_one_tenth_of_the_ceiling(at_noon):
     assert str(e.value) == (
         "2 writes with --allow-delete or --accept-short applied in the last 24 hours, and this "
         "tool makes at most 2 of those in that time, a tenth of its 20 writes. Whoever runs this "
-        "decides whether more are meant; INVENTREE_CLI_MAX_WRITES sets the number. Nothing was "
-        "sent")
+        "decides whether more are meant" + SETS + ". Nothing was sent")
     assert (e.value.exit_code, c.api.mock_calls) == (1, [])
 
 

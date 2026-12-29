@@ -258,11 +258,12 @@ one after the other.
 ### The ceiling on writes
 
 At most `INVENTREE_CLI_MAX_WRITES` requests are applied in any 24 hours,
-2000 unless set, counted in the log for each server and local account.
-Those that may have been applied count too. Commands with `--allow-delete`
-or `--accept-short`, which nothing brings back, share a tenth of that
-number. At the ceiling a write is refused with exit 1; a command that has
-begun is not stopped between its requests.
+2000 unless that or a site's own command sets another number. They are
+counted in the log for each server and local account, those that may have
+been applied included. Commands with `--allow-delete` or `--accept-short`,
+which nothing brings back, share a tenth of that number. At the ceiling a
+write is refused with exit 1; a command that has begun is not stopped
+between its requests.
 
 ### What is said on stderr
 
@@ -695,8 +696,19 @@ request and payload are printed. Raise `CliError` to refuse. Any other
 error stops the write as well, with exit 2, as a failure of the policy.
 
 It is given `event`, which is `<noun>.<verb>`, and by keyword `client`,
-`args` (the parsed command line), `method`, `url`, `payload`, and the
-records that the verb has read:
+`args` (the parsed command line), `method`, `url`, `payload`, `lifted` and
+the records that the verb has read.
+
+`lifted` lists the flags given with which the tool goes ahead where it
+would refuse: `accept-short`, `accept-status`, `again`, `allow-delete`,
+`allow-open-lines`, `allow-over`, `replace`, `resend` and `unchecked`. A
+later version may have more. A site that refuses all but the ones it knows
+is not caught out by them:
+
+    for flag in set(lifted) - {"again", "resend"}:
+        raise CliError(f"--{flag} is not used here")
+
+The records:
 
 | Event | Context |
 |---|---|
@@ -725,7 +737,8 @@ records that the verb has read:
 | `build.issue`, `build.hold`, `build.set`, `build.finish`, `build.attach`, `build.pdf`, `build.set-notes` | `build` |
 | `build.label` | `builds` |
 | `build.add-outputs` | `build`, `serials` |
-| `build.complete-outputs`, `build.scrap-outputs` | `build`, `outputs`, `location` |
+| `build.complete-outputs` | `build`, `outputs`, `location`, and `untested`: those of the outputs that no required test has released |
+| `build.scrap-outputs` | `build`, `outputs`, `location` |
 | `build.allocate` | `build`, `line`, `item`, `outputs` |
 | `build.set-allocation` | `build`, `line`, `item` |
 | `build.unallocate` | `build`, `line`, `outputs`, `allocations` |
@@ -780,7 +793,7 @@ records that the verb has read:
 
 It needs `**context` in the signature of `check`, since more events pass
 records now. It should also look at what the tool no longer refuses by
-itself:
+itself. `lifted`, above, covers the flags among these at once:
 
 - `args.accept_short` on `po`, `so`, `ro` and `to complete` and on `build
   finish`: an order or build closed short;
@@ -799,7 +812,8 @@ itself:
   (`validate.check_not_past` holds the old rule);
 - stock in any status on `to.allocate` and `to.complete`, where
   `args.accept_status` lists the ones named;
-- outputs of a part with no required test, on `build.complete-outputs`;
+- outputs of a part with no required test, which `untested` holds on
+  `build.complete-outputs`;
 - the format of a tracking number, which may be any text;
 - a price below zero on an extra line.
 
@@ -821,6 +835,13 @@ In its tests, give `FakeClient` the records, as above. A stand-in for
 and `modules`, the table of nouns (`inventree_cli.__main__.MODULES`), to
 which a site can add its own or wrap one of these. `Config.stock_status`
 names stock statuses beyond the server's.
+
+With a `Config` of your own, `INVENTREE_API_TIMEOUT` and
+`INVENTREE_CLI_WAIT` still count where it leaves `timeout` and `wait` open.
+`INVENTREE_CLI_MAX_WRITES` always counts: of it and `max_writes` the lower
+holds, so whoever runs your command can set it to 0 for an agent that is
+only to propose. The other variables are read by
+`Config.from_environment()` alone, the log's among them.
 
 A noun is a module with `register(sub, common)`, which returns its verbs,
 and `run(client, args)`. End the help of a verb that writes with `(write)`.

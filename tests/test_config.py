@@ -1,5 +1,6 @@
 """Configuration from the environment, and when main() asks for it."""
 
+import math
 from pathlib import Path
 from unittest import mock
 
@@ -76,8 +77,8 @@ def test_the_token_is_not_in_the_text_of_a_config():
     config = Config(server="https://inventree.example", token="inv-secret", log=Path("w.log"))
     assert repr(config) == (
         "Config(server='https://inventree.example', log=PosixPath('w.log'), currency=None, "
-        "country=None, responsible=None, stock_status={}, timeout=None, wait=60.0, "
-        "max_writes=2000)")
+        "country=None, responsible=None, stock_status={}, timeout=None, wait=None, "
+        "max_writes=None)")
     assert Config("https://inventree.example", "inv-secret", Path("w.log")).token == "inv-secret"
 
 
@@ -97,10 +98,10 @@ def test_a_timeout_that_is_not_a_time_is_refused_by_name(given):
 
 
 @pytest.mark.parametrize("given, seconds", [("300", 300.0), (" 2.5 ", 2.5), ("0", 0.0),
-                                            ("", 60.0)])
+                                            ("", None)])
 def test_the_wait_for_background_work_is_a_number_of_seconds(given, seconds):
     assert Config.from_environment({**ENV, "INVENTREE_CLI_WAIT": given}).wait == seconds
-    assert Config.from_environment(ENV).wait == 60.0
+    assert Config.from_environment(ENV).wait is None
 
 
 @pytest.mark.parametrize("given", ["long", "-1", "nan", "inf", "60s"])
@@ -113,15 +114,16 @@ def test_a_wait_that_is_not_a_time_is_refused_by_name(given):
 
 def test_a_client_waits_as_long_as_its_configuration_says(monkeypatch):
     monkeypatch.setattr(api, "connect", lambda config: mock.Mock(api_version=570))
-    config = Config("https://inventree.example", "t", None, wait=5.0)
-    assert api.Client(config).wait_seconds == 5.0
+    def waits(**settings):
+        return api.Client(Config("https://inventree.example", "t", None, **settings)).wait_seconds
+    assert (waits(wait=5.0), waits(wait=0.0), waits()) == (5.0, 0.0, 60.0)
 
 
-@pytest.mark.parametrize("given, most", [("50", 50), (" 0 ", 0), ("none", None), ("None", None),
-                                         ("", 2000)])
+@pytest.mark.parametrize("given, most", [("50", 50), (" 0 ", 0), ("none", math.inf),
+                                         ("None", math.inf), ("", None)])
 def test_the_ceiling_on_writes_is_a_number_or_none(given, most):
     assert Config.from_environment({**ENV, "INVENTREE_CLI_MAX_WRITES": given}).max_writes == most
-    assert Config.from_environment(ENV).max_writes == 2000
+    assert Config.from_environment(ENV).max_writes is None
 
 
 @pytest.mark.parametrize("given", ["many", "-1", "2.5", "1e3", "\u0662", "unlimited"])
@@ -130,6 +132,39 @@ def test_a_ceiling_that_is_not_a_number_is_refused_by_name(given):
         Config.from_environment({**ENV, "INVENTREE_CLI_MAX_WRITES": given})
     assert str(e.value) == ("INVENTREE_CLI_MAX_WRITES must be a whole number, 0 or more, or "
                             f"none, not {given!r}")
+
+
+def held(env, **settings):
+    """The settings a site's own Config has once main() has taken it."""
+    config = Config("https://inventree.example", "t", Path("/srv/writes.log"), **settings)
+    now = config.held_to(env)
+    assert (now.server, now.token, now.log) == (config.server, config.token, config.log)
+    return now.timeout, now.wait, now.max_writes
+
+
+def test_what_a_site_leaves_open_comes_from_the_environment():
+    """A site that builds its own Config would otherwise switch off, without
+    a word, what whoever runs its command has set."""
+    env = {"INVENTREE_API_TIMEOUT": "30", "INVENTREE_CLI_WAIT": "5",
+           "INVENTREE_CLI_MAX_WRITES": "50", "INVENTREE_CLI_LOG": "/srv/other.log"}
+    assert held(env) == (30.0, 5.0, 50)
+    assert held({}) == (None, None, None)
+    assert held(env, timeout=10.0, wait=0.0) == (10.0, 0.0, 50)
+
+
+@pytest.mark.parametrize("site, given, most", [
+    (500, "50", 50), (500, "0", 0), (500, "9000", 500), (500, "none", 500), (500, "", 500),
+    (0, "9000", 0), (math.inf, "0", 0), (math.inf, "", math.inf), (None, "9000", 9000),
+    (None, "none", math.inf)])
+def test_of_two_ceilings_the_lower_holds(site, given, most):
+    assert held({"INVENTREE_CLI_MAX_WRITES": given}, max_writes=site) == (None, None, most)
+
+
+def test_a_setting_that_makes_no_sense_is_refused_for_a_site_too():
+    with pytest.raises(ApiError) as e:
+        held({"INVENTREE_CLI_MAX_WRITES": "many"}, max_writes=500)
+    assert str(e.value) == ("INVENTREE_CLI_MAX_WRITES must be a whole number, 0 or more, or "
+                            "none, not 'many'")
 
 
 @pytest.mark.parametrize("server, origin", [

@@ -2,11 +2,15 @@
 places outside write() where a policy or a site default changes what the
 tool does. Canned server answers throughout (inventree_cli.testing)."""
 
+import argparse
+import re
+
 import pytest
 
 from inventree_cli import CliError, resolve
+from inventree_cli.__main__ import build_parser
 from inventree_cli.config import Config
-from inventree_cli.policy import Policy
+from inventree_cli.policy import LIFTS, Policy
 from inventree_cli.testing import FakeClient, refused, run
 
 
@@ -223,7 +227,7 @@ WRITES = [
     ("build.complete-outputs", ["build", "complete-outputs", "13", "--outputs", "Q367",
                                 "--location", "Shelf"],
      {"build": PRODUCTION, "stock": OUTPUT, "location": SHELF}, TESTS,
-     ["build", "location", "outputs"]),
+     ["build", "location", "outputs", "untested"]),
     ("build.finish", ["build", "finish", "13"],
      {"build": {**PRODUCTION, "completed": 7}}, {"build/74/": PRODUCTION}, ["build"]),
     ("build.attach", ["build", "attach", "13", FILE], {"build": BUILD}, {}, ["build"]),
@@ -280,7 +284,50 @@ def test_what_a_policy_is_told(event, argv, found, answers, keys, records, capsy
     assert given.pop("args") is c.args
     assert given.pop("method") in ("POST", "PATCH")
     assert isinstance(given.pop("url"), str) and isinstance(given.pop("payload"), dict)
+    assert given.pop("lifted") == [f[2:] for f in argv if f[2:] in LIFTS]
     assert sorted(given) == keys
+
+
+def commands(parser, *path):
+    """Each command of the tool, as its words and its flags."""
+    below = [x.choices for x in parser._actions if isinstance(x, argparse._SubParsersAction)]
+    if not below:
+        yield " ".join(path), parser._option_string_actions
+    for name, inner in below[0].items() if below else ():
+        yield from commands(inner, *path, name)
+
+
+def test_every_flag_that_lifts_a_safeguard_is_one_a_policy_is_told_of():
+    """A flag named like one, and left out of LIFTS, would pass every site's
+    policy without a word."""
+    flags = {f[2:] for _, given in commands(build_parser()) for f in given if f[:2] == "--"}
+    assert {f for f in flags if re.match(r"(accept|allow|again|force|ignore|override|replace|"
+                                         r"resend|skip|unchecked|untested|without)\b", f)
+            } == set(LIFTS)
+
+
+@pytest.mark.parametrize("argv, lifted", [
+    (["stock", "remove", "pk:405", "--quantity", "1"], []),
+    (["stock", "remove", "pk:405", "--quantity", "1", "--resend"], ["resend"]),
+    (["stock", "remove", "pk:405", "--quantity", "10", "--allow-delete"], ["allow-delete"]),
+    (["stock", "remove", "pk:405", "--quantity", "10", "--resend", "--allow-delete"],
+     ["allow-delete", "resend"])])
+def test_a_policy_is_told_which_safeguards_the_command_lifts(argv, lifted):
+    policy = Recorder()
+    item = {**ITEM, "quantity": 10.0, "delete_on_deplete": True, "serial": None}
+    run(FakeClient(policy, **{"stock/405/": item}), *argv)
+    (_, given), = policy.seen
+    assert given["lifted"] == lifted
+
+
+def test_a_site_refuses_the_safeguards_it_does_not_know():
+    class Site(Policy):
+        def check(self, event, *, lifted, **given):
+            for flag in set(lifted) - {"again"}:
+                raise CliError(f"--{flag} is not used here")
+    item = {**ITEM, "quantity": 10.0, "delete_on_deplete": True, "serial": None}
+    assert refused(FakeClient(Site(), **{"stock/405/": item}), "stock", "remove", "pk:405",
+                   "--quantity", "10", "--allow-delete") == "--allow-delete is not used here"
 
 
 def test_a_policy_is_given_the_records_themselves(records):
