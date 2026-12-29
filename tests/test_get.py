@@ -5,11 +5,16 @@ import json
 import pytest
 from support import refusal, sent
 
+from inventree_cli import cmd_get
 from inventree_cli import validate as v
-from inventree_cli.testing import FakeClient, run
+from inventree_cli.__main__ import build_parser
+from inventree_cli.testing import FakeClient, refused, run
+
+from test_client_write import client
 
 COVERS = ("part/, stock/, order/, build/, company/, bom/, parameter/, pricing/, note/, "
-          "project-code/, generic/status/, units/")
+          "project-code/, generic/status/, units/, attachment/, tag/, audit/, data-output/, "
+          "label/template/, report/template/")
 
 
 def test_get_prints_the_answer_and_limits_a_list(capsys):
@@ -36,7 +41,8 @@ def test_get_takes_only_a_plain_path(path):
 
 @pytest.mark.parametrize("path, shown", [
     ("user/", "user/"), ("settings/global", "settings/global/"), ("partial", "partial/"),
-    ("generic", "generic/"), ("plugins/", "plugins/"),
+    ("generic", "generic/"), ("plugins/", "plugins/"), ("label/print", "label/print/"),
+    ("user/token", "user/token/"), ("auth/", "auth/"),
 ])
 def test_get_reads_records_only(path, shown):
     assert refusal("get", path) == f"{shown} is not readable by this command; it covers {COVERS}"
@@ -50,6 +56,16 @@ def test_get_reads_records_only(path, shown):
 ])
 def test_get_refuses_a_parameter(param, message):
     assert refusal("get", "part/", "--param", param) == message
+
+
+def test_a_filter_may_be_named_as_the_clients_own_arguments_are():
+    """The server ignores a filter it does not know, and a real client is
+    used here since conftest holds FakeClient to the published filters."""
+    c = client(False)
+    c.api.get.return_value = {"count": 0, "results": []}
+    cmd_get.run(c, build_parser().parse_args(
+        ["get", "part/", "--param", "url=x", "--param", "self=y"]))
+    c.api.get.assert_called_once_with("part/", params={"url": "x", "self": "y", "limit": 200})
 
 
 STATES = {"StockStatus": {"values": {
@@ -94,3 +110,34 @@ def test_get_reads_notes(capsys):
         "get", "note", "--param", "model_type=stock.stockitem", "--param", "model_id=405")
     assert json.loads(capsys.readouterr().out) == {
         "model_type": "stock.stockitem", "model_id": "405", "limit": 200, "results": rows}
+
+
+@pytest.mark.parametrize("path", ["attachment", "attachment/159", "tag/", "data-output/142",
+                                  "label/template/", "report/template/3"])
+def test_get_reads_what_the_tools_own_messages_send_the_user_to(path, capsys):
+    full = path.rstrip("/") + "/"
+    run(FakeClient(**{full: lambda **params: params}), "get", path)
+    assert json.loads(capsys.readouterr().out) == {"limit": 200}
+
+
+def test_get_reads_the_history_of_records_and_of_nothing_else(capsys):
+    c = FakeClient(**{"audit/": lambda **params: params})
+    run(c, "get", "audit/", "--param", "model_type=order.purchaseorder", "--param",
+        "model_id=73")
+    assert json.loads(capsys.readouterr().out) == {
+        "model_type": "order.purchaseorder", "model_id": "73", "limit": 200}
+    for given in ((), ("--param", "model_type=auth.user"), ("--param", "model_type=user")):
+        assert refused(c, "get", "audit/", *given) == (
+            "audit/ is read for one type of record: give --param model_type=<app>.<model>, "
+            "with part, stock, order, build, company or pricing as the app, e.g. "
+            "stock.stockitem")
+
+
+def test_get_keeps_to_one_page_with_json_as_without(capsys):
+    """Its answer carries the count, so a part of the list does not pass
+    for all of it."""
+    run(FakeClient(**{"part/": lambda **params: params}), "get", "part/", "--json")
+    assert json.loads(capsys.readouterr().out) == {"limit": 200}
+    run(FakeClient(**{"part/": lambda **params: params}), "get", "part/", "--json", "--limit",
+        "700")
+    assert json.loads(capsys.readouterr().out) == {"limit": 700}

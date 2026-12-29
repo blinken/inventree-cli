@@ -13,4 +13,15 @@ class CliError(Exception):
 
 
 class ApiError(CliError):
+    """Usage, configuration, connection, or a refusal by the server. This
+    command applied nothing."""
+
     exit_code = 2
+
+
+class SentError(ApiError):
+    """A request of this command was applied, or may have been: the record
+    has to be read before the command is repeated. main() ends any later
+    failure of such a command with the same code, whatever its own."""
+
+    exit_code = 3

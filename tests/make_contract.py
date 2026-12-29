@@ -10,8 +10,8 @@ import re
 import sys
 from pathlib import Path
 
-PREFIXES = ("attachment", "audit", "background-task", "barcode", "bom", "build", "company", "data-output",
-            "generic", "label", "note", "order", "parameter", "part", "pricing", "project-code",
+PREFIXES = ("attachment", "audit", "background-task", "barcode", "bom", "build", "company",
+            "data-output", "generic", "label", "note", "order", "parameter", "part", "pricing", "project-code",
             "report", "settings/global", "stock", "tag", "units", "user/me", "user/owner")
 
 

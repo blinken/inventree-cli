@@ -14,7 +14,8 @@ def register(s, common):
 
 def label(c, a):
     items = [resolve.stock(c, r) for r in a.refs]
-    common_steps.label(c, a, "stockitem", items, label_of, "stock")
+    common_steps.label(c, a, "stockitem", items, label_of, "stock",
+                       context={"items": items})
 
 
 VERBS = {

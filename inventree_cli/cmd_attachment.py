@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from . import CliError, validate
+from .output import no_change, printable
 
 
 def register(sub, common):
@@ -19,14 +20,19 @@ def get(c, a):
     att = c.get_or_none(f"attachment/{a.pk}/")
     if att is None:
         raise CliError(f"attachment pk {a.pk} not found")
+    out = validate.download_name(att, a.output)
+    if a.output is None and out.is_file() and validate.already_saved(att, out.stat().st_size):
+        return no_change(f"{out} is attachment {a.pk} already (same name and size; the content "
+                         "was not compared)")
     out = validate.check_download(att, a.output)
-    print(f"attachment {a.pk} on {att.get('model_type')} {att.get('model_id')}: "
-          f"{att.get('filename')} -> {out}")
+    validate.check_output(str(out), a.output is not None, False, False, out.parent.is_dir())
+    print(printable(f"attachment {a.pk} on {att.get('model_type')} {att.get('model_id')}: "
+                    f"{att.get('filename')} -> {out}"))
     if not c.apply:
         print("dry run; re-run with --apply to write the file")
         return
     c.download(att["attachment"], Path(out))
-    print(f"wrote {out}")
+    print(printable(f"wrote {out}"))
 
 
 def run(c, a):

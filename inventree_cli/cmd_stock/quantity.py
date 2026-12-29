@@ -2,44 +2,50 @@
 
 from .. import common as common_steps
 from .. import resolve, validate
-from .shared import label_of
+from ..output import quantity as qty
+from .shared import label_of, place
 
 
 def register(s, common):
     x = s.add_parser("create", parents=[common], help="create stock (write)")
-    x.add_argument("--part", required=True)
-    x.add_argument("--location", required=True)
+    x.add_argument("--part", required=True, help="pk, IPN or name")
+    x.add_argument("--location", required=True, help="pk, name or path")
     g = x.add_mutually_exclusive_group(required=True)
     g.add_argument("--serials", help="comma-separated, no ranges")
-    g.add_argument("--quantity", type=float)
+    g.add_argument("--quantity", type=validate.finite_number,
+                   help="in the part's own units, never in supplier packs")
     g = x.add_mutually_exclusive_group()
     g.add_argument("--batch", help="your own batch code")
     g.add_argument("--lot", help="manufacturer's date or lot code as marked; "
                                  "goes in the batch field")
-    x.add_argument("--notes")
+    x.add_argument("--notes", help="the note of each new item")
     x.add_argument("--supplier-part", help="pk or SKU")
     x.add_argument("--status", help="stock status, default ok")
     x = s.add_parser("split", parents=[common],
                      help="move part of an item's quantity into a new item (write)")
     x.add_argument("ref")
-    x.add_argument("--quantity", required=True, type=float,
+    x.add_argument("--quantity", required=True, type=validate.finite_number,
                    help="quantity to move into the new item")
     x.add_argument("--location", help="pk, name or path; default: where the item is")
+    x.add_argument("--notes", default="",
+                   help="recorded in the tracking history of both items")
     x = s.add_parser("add", parents=[common], help="add to an item's quantity (write)")
     x.add_argument("ref")
-    x.add_argument("--quantity", required=True, type=float, help="amount to add")
+    x.add_argument("--quantity", required=True, type=validate.finite_number,
+                   help="amount to add")
     x.add_argument("--notes", default="", help="recorded in the item's tracking history")
     x = s.add_parser("remove", parents=[common],
                      help="take from an item's quantity (write)")
     x.add_argument("ref")
-    x.add_argument("--quantity", required=True, type=float, help="amount to remove")
-    x.add_argument("--notes", required=True,
-                   help="why; recorded in the item's tracking history")
+    x.add_argument("--quantity", required=True, type=validate.finite_number,
+                   help="amount to remove")
+    x.add_argument("--notes", help="why; recorded in the item's tracking history")
     _allow_delete(x)
     x = s.add_parser("count", parents=[common],
                      help="record a stocktake of an item (write)")
     x.add_argument("ref")
-    x.add_argument("--quantity", required=True, type=float, help="amount counted")
+    x.add_argument("--quantity", required=True, type=validate.finite_number,
+                   help="amount counted")
     x.add_argument("--location", help="where it was found, if it has moved")
     x.add_argument("--notes", default="", help="recorded in the item's tracking history")
     _allow_delete(x)
@@ -61,9 +67,11 @@ def _allow_delete(x):
 def create(c, a):
     part = resolve.part(c, a.part)
     loc = resolve.location(c, a.location)
-    serials = validate.parse_serials(a.serials) if a.serials else None
+    # an empty --serials is still a list of serials, with none in it
+    serials = validate.parse_serials(a.serials) if a.serials is not None else None
     quantity = float(len(serials)) if serials else a.quantity
     validate.check_quantity(quantity, serials)
+    validate.check_stored_quantity(quantity)
     validate.check_part_for_stock(part, serialised=bool(serials))
     validate.check_location(loc)
     payload = {"part": part["pk"], "location": loc["pk"], "quantity": quantity}
@@ -71,26 +79,31 @@ def create(c, a):
         validate.check_serials_free(
             serials, resolve.serial_holders(c, serials, part["pk"]))
         payload["serial_numbers"] = ",".join(serials)
+    named = " ".join(str(x) for x in (part["pk"], part.get("IPN"), part.get("name")) if x)
+    target = (f"{validate.serials_text(serials) if serials else qty(quantity)} of part "
+              f"{named} rev {part.get('revision') or '-'} -> {place(loc)}")
+    for flag, given in (("--batch", a.batch), ("--lot", a.lot), ("--status", a.status)):
+        validate.check_given(flag, given)
     code = validate.batch_text(a.batch, a.lot)
     if code:
         payload["batch"] = code
-    if a.status:
+        target += f", batch {code}"
+    if a.status is not None:
         payload["status"] = common_steps.stock_status_code(c, a.status)
-    if a.supplier_part:
+        target += f", status {validate.STOCK_STATUS_TEXT[payload['status']]}"
+    if a.supplier_part is not None:
         sp = resolve.supplier_part(c, a.supplier_part)
-        if sp.get("part") != part["pk"]:
-            raise validate.CliError(f"supplier part {sp.get('SKU')!r} is for part "
-                                    f"{sp.get('part')}, not {part['pk']}")
+        validate.check_supplier_part_is_for(sp, part["pk"])
         payload["supplier_part"] = sp["pk"]
+        target += f", supplier part {sp.get('SKU')!r}"
         # The quantity given is always in the part's own units, never in
         # supplier packs; the server refuses the item without this flag
         # when the supplier part has a pack size.
         payload["use_pack_size"] = False
+    target += validate.inactive_note(part)
     # Receipt against a purchase order is deliberately not offered here:
     # linking `purchase_order` on a manually created item leaves the PO
     # line's received quantity untouched. That is what `po receive` is for.
-    target = (f"part {part['pk']} {part.get('IPN') or ''} {part.get('name')} "
-              f"rev {part.get('revision') or '-'} -> {loc.get('pathstring')}")
     notes = (a.notes or "").strip()
     if notes:
         common_steps.check_new_note(c, notes)
@@ -103,8 +116,8 @@ def create(c, a):
 
 def split(c, a):
     item = resolve.stock(c, a.ref)
-    validate.check_stock_split(item, a.quantity)
-    if a.location:
+    validate.check_stock_split(item, a.quantity, located=a.location is not None)
+    if a.location is not None:
         loc = resolve.location(c, a.location)
     else:
         loc = c.get(f"stock/location/{item['location']}/")
@@ -113,13 +126,13 @@ def split(c, a):
     # splits: the new item copies the batch, status, order link and test
     # results, but not the notes or earlier history.
     payload = {"items": [{"pk": item["pk"], "quantity": a.quantity}],
-               "location": loc["pk"], "notes": "Split into packaging units"}
+               "location": loc["pk"], "notes": a.notes}
     c.write("POST", "stock/transfer/", payload,
-            target=f"{label_of(item)}: {a.quantity:g} of "
-                   f"{float(item.get('quantity') or 0):g} into a new item at "
-                   f"{loc.get('pathstring') or loc.get('name')}",
+            target=f"{label_of(item)}: {qty(a.quantity)} of "
+                   f"{qty(item.get('quantity') or 0)} into a new item at {place(loc)}",
             record_url=f"stock/{item['pk']}/",
-            created=lambda: common_steps.split_from(c, item["pk"]))
+            created=lambda: common_steps.split_from(c, item["pk"]),
+            context={"item": item, "location": loc})
 
 
 def _adjust(c, url: str, item: dict, quantity: float, notes: str, target: str,
@@ -135,44 +148,42 @@ def add(c, a):
     validate.check_stock_add(item, a.quantity)
     held = float(item.get("quantity") or 0)
     _adjust(c, "stock/add/", item, a.quantity, a.notes,
-            f"{label_of(item)}: {held:g} + {a.quantity:g} = {held + a.quantity:g}", {})
+            f"{label_of(item)}: {qty(held)} + {qty(a.quantity)} = "
+            f"{qty(held + a.quantity)}", {})
 
 
 def remove(c, a):
     item = resolve.stock(c, a.ref)
     left = validate.check_stock_remove(item, a.quantity)
-    notes = a.notes.strip()
-    if not notes:
-        raise validate.CliError("--notes is empty; say why the stock is removed")
+    notes = validate.check_reason(a.notes, "removed") if a.notes is not None else ""
     kw = common_steps.deletion(c, a, item, left)
     _adjust(c, "stock/remove/", item, a.quantity, notes,
-            f"{label_of(item)}: {float(item['quantity']):g} - {a.quantity:g} = {left:g}",
-            {}, **kw)
+            f"{label_of(item)}: {qty(item['quantity'])} - {qty(a.quantity)} = {qty(left)}"
+            + validate.reason_note(notes), {}, **kw)
 
 
 def count(c, a):
     item = resolve.stock(c, a.ref)
     validate.check_stock_count(item, a.quantity)
-    loc = resolve.location(c, a.location) if a.location else None
-    # The server stamps the stocktake date of a serialised item on every
-    # count, of a bulk one only when the count changes something (1.7.7
-    # source, 2026-12-22).
-    if (not item.get("serial")
-            and (loc is None or loc["pk"] == item.get("location"))
-            and validate.exact(a.quantity) == validate.exact(item.get("quantity"))):
-        print(f"no change: {label_of(item)} already holds {a.quantity:g}; the server "
-              "records no stocktake date for an unchanged count")
-        return
+    loc = resolve.location(c, a.location) if a.location is not None else None
+    changed = validate.count_changes(item, a.quantity, loc)
     extra, where, records = {}, "", {}
     if loc:
         validate.check_location(loc)
         extra["location"] = loc["pk"]
         records["location"] = loc
-        where = f", at {loc.get('pathstring') or loc.get('name')}"
+        where = f", at {place(loc)}"
     kw = common_steps.deletion(c, a, item, a.quantity)
+    short = validate.below_allocated(item, a.quantity)
+    recorded = f"recorded {qty(item.get('quantity') or 0)}" if changed else "as recorded"
     _adjust(c, "stock/count/", item, a.quantity, a.notes,
-            f"{label_of(item)}: counted {a.quantity:g}, recorded "
-            f"{float(item.get('quantity') or 0):g}{where}", extra, records, **kw)
+            f"{label_of(item)}: counted {qty(a.quantity)}{short}{';' if short else ','} "
+            f"{recorded}{where}", extra, records, **kw)
+    # The one write that is sent though it changes nothing: that the figure
+    # was right is what a stocktake is there to put on record.
+    if not changed:
+        print("note: the count and its note go into the item's history; the server does not "
+              "move the stocktake date of a bulk item that counts the same")
 
 
 def serialise(c, a):
@@ -187,13 +198,14 @@ def serialise(c, a):
 
     def made():
         return [r for s in serials
-                for r in c.list("stock/", limit=20, serial=s, part=part["pk"])]
+                for r in c.list_all("stock/", serial=s, part=part["pk"])]
     c.write("POST", f"stock/{item['pk']}/serialize/",
             {"quantity": len(serials), "serial_numbers": ",".join(serials),
              "destination": loc["pk"], "notes": a.notes},
             target=f"{label_of(item)}: {len(serials)} of "
-                   f"{float(item.get('quantity') or 0):g} become serial(s) "
-                   f"{', '.join(serials)} at {loc.get('pathstring') or loc.get('name')}",
+                   f"{qty(item.get('quantity') or 0)} become "
+                   f"{validate.serials_text(serials)} at {place(loc)}"
+                   + validate.inactive_note(part),
             record_url=f"stock/{item['pk']}/", created=made,
             context={"item": item, "part": part, "serials": serials}, **kw)
 

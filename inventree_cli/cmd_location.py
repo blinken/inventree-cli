@@ -1,9 +1,16 @@
+"""The `location` noun: stock locations."""
+
+import argparse
+
 from . import CliError, common as common_steps, resolve, validate
-from .output import emit_json, kv, table
+from .output import changes, emit_json, kv, no_change, table
 
 COLS = [("pk", "pk", 6), ("path", "pathstring", 60), ("description", "description", 40),
         ("structural", "structural"), ("external", "external"), ("items", "items"),
         ("type", "location_type")]
+
+URL = "stock/location/"
+SHOWN = 500  # by `list`, where --limit is not given
 
 
 def register(sub, common):
@@ -13,20 +20,29 @@ def register(sub, common):
     x.add_argument("--search", help="text found in the path")
     x = s.add_parser("show", parents=[common], help="one location")
     x.add_argument("ref", help="pk, name or path")
-    x = s.add_parser("create", parents=[common],
-                     help="create a location modelled on an existing one (write)")
+    x = s.add_parser("create", parents=[common], help="create a location (write)")
     x.add_argument("--name", required=True)
-    x.add_argument("--like", required=True,
-                   help="existing location whose parent, type and flags are copied")
-    x.add_argument("--description",
-                   help="default: the pattern location's description")
+    g = x.add_mutually_exclusive_group(required=True)
+    g.add_argument("--like", help="existing location to create it beside; its type and "
+                                  "flags are copied, its description is not")
+    g.add_argument("--parent", help="location to create it under: pk, name or path")
+    g.add_argument("--top-level", action="store_true", help="create it under no other")
+    x.add_argument("--description")
+    x.add_argument("--type", help="location type, by name")
+    x.add_argument("--structural", action=argparse.BooleanOptionalAction, default=None,
+                   help="a location that only groups others and holds no stock")
+    x.add_argument("--external", action=argparse.BooleanOptionalAction, default=None,
+                   help="a location that is not on the site")
     x = s.add_parser("set", parents=[common],
                      help="rename, describe, move or type a location (write)")
     x.add_argument("ref", help="pk, name or path")
     x.add_argument("--name")
     x.add_argument("--description")
-    x.add_argument("--parent", help="location to move it under: pk, name or path")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--parent", help="location to move it under: pk, name or path")
+    g.add_argument("--top-level", action="store_true", help="move it out to the top level")
     x.add_argument("--type", help="location type, by name")
+    common_steps.clear_arg(x, "location.set")
     x = s.add_parser("label", parents=[common],
                      help="render labels and optionally print them (write)")
     x.add_argument("refs", nargs="+", help="one label each")
@@ -38,16 +54,20 @@ def run(c, a):
     VERBS[a.verb](c, a)
 
 
-def _under(c, parent: int | None) -> list[dict]:
-    # filtered here: a parent of None would be left out of the query
-    return [r for r in c.list("stock/location/", limit=1000)
-            if r.get("parent") == parent]
+def _type(c, name: str | None) -> int | None:
+    """The pk of a location type, by its whole name in either case."""
+    validate.check_given("--type", name)
+    if name is None:
+        return None
+    hits = [t for t in c.list_all("stock/location-type/")
+            if (t.get("name") or "").lower() == name.lower()]
+    if len(hits) != 1:
+        raise CliError(f"location type {name!r} matches {len(hits)} types")
+    return hits[0]["pk"]
 
 
 def list_(c, a):
-    rows = c.list("stock/location/", limit=max(a.limit, 500), ordering="pathstring")
-    if a.search:
-        rows = [r for r in rows if a.search.lower() in (r.get("pathstring") or "").lower()]
+    rows = common_steps.places(c, a, URL, SHOWN)
     emit_json(rows) if a.json else table(rows, COLS, a.wide)
 
 
@@ -68,38 +88,46 @@ def label(c, a):
 
 
 def create(c, a):
-    like = resolve.location(c, a.like)
-    siblings = _under(c, like.get("parent"))
-    payload = validate.check_location_create(a.name, a.description, like, siblings)
-    parent = (like.get("pathstring") or "").rsplit("/", 1)[0] if like.get("parent") else "(top level)"
-    c.write("POST", "stock/location/", payload,
-            target=f"new location {payload['name']!r} under {parent}, as {like.get('name')}")
+    like, context, pattern = None, {}, ""
+    if a.like is not None:
+        like = resolve.location(c, a.like)
+        parent, path = like.get("parent"), common_steps.above(like)
+        context, pattern = {"like": like}, f", as {like.get('name')}"
+    elif a.parent is not None:
+        over = resolve.location(c, a.parent)
+        parent, path = over["pk"], over.get("pathstring")
+        context = {"location": over}
+    else:
+        parent, path = None, None
+    payload = validate.check_location_create(
+        a.name, a.description, like, common_steps.under(c, URL, parent), parent=parent,
+        settings={"structural": a.structural, "external": a.external,
+                  "location_type": _type(c, a.type)})
+    c.write("POST", URL, payload, context=context,
+            target=f"new location {payload['name']!r} {validate.place_text(path)}{pattern}")
 
 
 def set_(c, a):
+    clear = common_steps.cleared(a)
     loc = resolve.location(c, a.ref)
-    parent = resolve.location(c, a.parent) if a.parent else None
-    under = parent["pk"] if parent else loc.get("parent")
-    siblings = _under(c, under)
-    validate.check_location_set(loc, a.name, parent, siblings)
-    kind = None
-    if a.type:
-        types = c.list("stock/location-type/", limit=200)
-        hits = [t for t in types if (t.get("name") or "").lower() == a.type.lower()]
-        if len(hits) != 1:
-            raise CliError(f"location type {a.type!r} matches {len(hits)} types")
-        kind = hits[0]["pk"]
-    payload = validate.check_field_changes(loc, {
-        "name": a.name, "description": a.description, "location_type": kind,
-        "parent": parent["pk"] if parent else None})
+    parent = resolve.location(c, a.parent) if a.parent is not None else None
+    if a.name is not None or parent is not None or a.top_level:
+        to = parent["pk"] if parent else None if a.top_level else loc.get("parent")
+        validate.check_location_set(loc, a.name, parent, common_steps.under(c, URL, to))
+    payload = validate.check_tree_changes(loc, {
+        "name": a.name, "description": a.description, "location_type": _type(c, a.type),
+        "parent": parent["pk"] if parent else None}, a.top_level, clear)
     if payload is None:
-        print(f"no change: location {loc.get('pathstring')} already reads as given")
+        no_change(f"location {loc.get('pathstring')} already reads as given")
         return
-    for k, v in payload.items():
-        print(f"{k}: {loc.get(k)!r} -> {v!r}")
-    c.write("PATCH", f"stock/location/{loc['pk']}/", payload,
-            target=f"location {loc.get('pathstring')}: " + ", ".join(payload),
-            record_url=f"stock/location/{loc['pk']}/", context={"location": loc})
+    changes(loc, payload)
+    moved = (validate.move_text(loc, common_steps.above(loc),
+                                parent.get("pathstring") if parent else None)
+             if "parent" in payload else "")
+    c.write("PATCH", f"{URL}{loc['pk']}/", payload,
+            target=f"location {loc.get('pathstring')}: "
+                   + validate.fields_text(payload, clear) + moved,
+            record_url=f"{URL}{loc['pk']}/", context={"location": loc})
 
 
 VERBS = {"list": list_, "show": show, "create": create, "set": set_, "label": label}

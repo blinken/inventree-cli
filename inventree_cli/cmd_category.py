@@ -1,10 +1,13 @@
-"""Part categories."""
+"""The `category` noun: part categories."""
 
-from . import resolve, validate
-from .output import emit_json, kv, table
+from . import common, resolve, validate
+from .output import changes, emit_json, kv, no_change, table
 
 COLS = [("pk", "pk", 6), ("path", "pathstring", 60), ("description", "description", 40),
         ("structural", "structural"), ("parts", "part_count")]
+
+URL = "part/category/"
+SHOWN = 500  # by `list`, where --limit is not given
 
 
 def register(sub, flags):
@@ -17,18 +20,23 @@ def register(sub, flags):
     x = s.add_parser("create", parents=[flags], help="create a category (write)")
     x.add_argument("--name", required=True)
     g = x.add_mutually_exclusive_group(required=True)
-    g.add_argument("--like", help="existing category whose parent and settings "
-                                  "are copied")
-    g.add_argument("--parent", help="category to create it under")
+    g.add_argument("--like", help="existing category to create it beside; its settings are "
+                                  "copied, its description is not")
+    g.add_argument("--parent", help="category to create it under: pk, name or path")
+    g.add_argument("--top-level", action="store_true", help="create it under no other")
     x.add_argument("--description")
     x = s.add_parser("set", parents=[flags],
-                     help="rename, describe or move a category (write)")
+                     help="rename, describe or move a category, or set the defaults "
+                          "for its parts (write)")
     x.add_argument("ref", help="pk, name or path")
     x.add_argument("--name")
     x.add_argument("--description")
-    x.add_argument("--parent", help="category to move it under")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--parent", help="category to move it under: pk, name or path")
+    g.add_argument("--top-level", action="store_true", help="move it out to the top level")
     x.add_argument("--default-location", help="location for its parts")
     x.add_argument("--keywords", help="default keywords for its parts")
+    common.clear_arg(x, "category.set")
     return s
 
 
@@ -36,16 +44,8 @@ def run(c, a):
     VERBS[a.verb](c, a)
 
 
-def _under(c, parent: int | None) -> list[dict]:
-    # filtered here: a parent of None would be left out of the query
-    return [r for r in c.list("part/category/", limit=1000)
-            if r.get("parent") == parent]
-
-
 def list_(c, a):
-    rows = c.list("part/category/", limit=max(a.limit, 500), ordering="pathstring")
-    if a.search:
-        rows = [r for r in rows if a.search.lower() in (r.get("pathstring") or "").lower()]
+    rows = common.places(c, a, URL, SHOWN)
     emit_json(rows) if a.json else table(rows, COLS, a.wide)
 
 
@@ -60,37 +60,51 @@ def show(c, a):
 
 
 def create(c, a):
-    like = resolve.category(c, a.like) if a.like else {}
-    parent = resolve.category(c, a.parent)["pk"] if a.parent else like.get("parent")
+    like, context, pattern = {}, {}, ""
+    if a.like is not None:
+        like = resolve.category(c, a.like)
+        parent, path = like.get("parent"), common.above(like)
+        context, pattern = {"like": like}, f", as {like.get('name')}"
+    elif a.parent is not None:
+        over = resolve.category(c, a.parent)
+        parent, path = over["pk"], over.get("pathstring")
+        context = {"category": over}
+    else:
+        parent, path = None, None
     payload = validate.check_category_create(a.name, a.description, parent, like,
-                                             _under(c, parent))
-    c.write("POST", "part/category/", payload,
-            target=f"new category {payload['name']!r}"
-                   + (f" under pk {parent}" if parent else " at the top level"))
+                                             common.under(c, URL, parent))
+    c.write("POST", URL, payload, context=context,
+            target=f"new category {payload['name']!r} {validate.place_text(path)}{pattern}")
 
 
 def set_(c, a):
+    clear = common.cleared(a)
     cat = resolve.category(c, a.ref)
-    parent = resolve.category(c, a.parent) if a.parent else None
-    under = parent["pk"] if parent else cat.get("parent")
-    validate.check_location_set(cat, a.name, parent, _under(c, under), "category")
+    parent = resolve.category(c, a.parent) if a.parent is not None else None
+    if a.name is not None or parent is not None or a.top_level:
+        to = parent["pk"] if parent else None if a.top_level else cat.get("parent")
+        validate.check_category_set(cat, a.name, parent, common.under(c, URL, to), a.top_level)
     location = None
-    if a.default_location:
+    if a.default_location is not None:
         loc = resolve.location(c, a.default_location)
         validate.check_location(loc)
         location = loc["pk"]
-    payload = validate.check_field_changes(cat, {
+    payload = validate.check_tree_changes(cat, {
         "name": a.name, "description": a.description,
         "parent": parent["pk"] if parent else None,
-        "default_location": location, "default_keywords": a.keywords})
+        "default_location": location, "default_keywords": a.keywords}, a.top_level, clear)
     if payload is None:
-        print(f"no change: category {cat.get('pathstring')} already reads as given")
+        no_change(f"category {cat.get('pathstring')} already reads as given")
         return
-    for k, v in payload.items():
-        print(f"{k}: {cat.get(k)!r} -> {v!r}")
-    c.write("PATCH", f"part/category/{cat['pk']}/", payload,
-            target=f"category {cat.get('pathstring')}: " + ", ".join(payload),
-            record_url=f"part/category/{cat['pk']}/", context={"category": cat})
+    changes(cat, payload)
+    moved = (validate.move_text(cat, common.above(cat),
+                                parent.get("pathstring") if parent else None,
+                                validate.CATEGORY_HOLDS)
+             if "parent" in payload else "")
+    c.write("PATCH", f"{URL}{cat['pk']}/", payload,
+            target=f"category {cat.get('pathstring')}: "
+                   + validate.fields_text(payload, clear) + moved,
+            record_url=f"{URL}{cat['pk']}/", context={"category": cat})
 
 
 VERBS = {"list": list_, "show": show, "create": create, "set": set_}

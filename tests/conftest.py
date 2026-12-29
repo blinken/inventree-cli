@@ -1,6 +1,10 @@
 """Every request a test makes through FakeClient, read or write, is held to
 InvenTree's published schema (api_570.json). The server ignores a query
-filter or a field it does not know, so a misspelt one would otherwise pass."""
+filter or a field it does not know, so a misspelt one would otherwise pass.
+
+And no command that writes may have read with list(), which is for display:
+it stops at --limit with a warning, and a check would decide on part of what
+the server holds. A canned answer is short, so that would otherwise pass."""
 
 import json
 import re
@@ -8,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from inventree_cli import __main__ as main_module
 from inventree_cli.testing import FakeClient
 
 CONTRACT = json.loads(Path(__file__).with_name("api_570.json").read_text())
@@ -17,7 +22,7 @@ PATHS = {key.split(" ")[1] for key in CONTRACT}
 def published(url: str) -> str:
     """The path as the schema writes it. A record is named by its pk, and
     a setting by its key, which the schema does not list."""
-    path = re.sub(r"(?<=/)[0-9]+(?=/)", "{}", url.split("?")[0])
+    path = re.sub(r"(?<=/)[0-9]+(?=/)", "{}", url.split("?", maxsplit=1)[0])
     return re.sub(r"^(settings/global/)\w+(?=/$)", r"\1{}", path)
 
 
@@ -66,20 +71,62 @@ def check_write(method: str, url: str, payload: dict, record_url=None):
 
 
 @pytest.fixture(autouse=True)
+def no_installed_policy(monkeypatch):
+    """main() takes up a site policy installed beside it, which must not
+    decide a test here."""
+    monkeypatch.setattr(main_module, "entry_points", lambda group: [])
+
+
+def of_this_command(client) -> list[str]:
+    """What the command that a client is running has read with list(). Each
+    command has parsed arguments of its own."""
+    held = vars(client).setdefault("read_for_display", {})
+    if not held or held["by"] is not client.args:
+        held.update(by=client.args, urls=[], whole=0)
+    return held["urls"]
+
+
+@pytest.fixture(autouse=True)
 def hold_to_the_schema(monkeypatch):
     real_list, real_get, real_write = FakeClient.list, FakeClient.get, FakeClient.write
     real_scan, real_get_or_none = FakeClient.scan, FakeClient.get_or_none
     real_options = FakeClient.options
+    real_list_all, real_exists = FakeClient.list_all, FakeClient.exists
+    real_count = FakeClient.count
 
     def scan(self, barcode):
         check_body("POST", "barcode/", {"barcode": barcode})
         return real_scan(self, barcode)
 
-    def list_(self, url, limit=200, **params):
+    def list_(self, url, /, limit=200, **params):
         check_query(url, params)
+        for_display = of_this_command(self)
+        if not self.read_for_display["whole"]:
+            for_display.append(url)
         return real_list(self, url, limit=limit, **params)
 
-    def get(self, url, **params):
+    def not_for_display(self, read, *given, **params):
+        """list_all() and exists() read through list() here."""
+        of_this_command(self)
+        self.read_for_display["whole"] += 1
+        try:
+            return read(self, *given, **params)
+        finally:
+            self.read_for_display["whole"] -= 1
+
+    def list_all(self, url, /, *limit, **params):
+        check_query(url, params)
+        return not_for_display(self, real_list_all, url, *limit, **params)
+
+    def exists(self, url, /, **params):
+        check_query(url, params)
+        return not_for_display(self, real_exists, url, **params)
+
+    def count(self, url, /, **params):
+        check_query(url, params)
+        return real_count(self, url, **params)
+
+    def get(self, url, /, **params):
         check_query(url, params)
         return real_get(self, url, **params)
 
@@ -97,9 +144,13 @@ def hold_to_the_schema(monkeypatch):
         for hook in ("created", "done"):
             if kw.get(hook):
                 kw[hook]()
+        assert of_this_command(self) == [], "a write is decided on list_all(), not on list()"
         return real_write(self, method, url, payload, **kw)
 
     monkeypatch.setattr(FakeClient, "list", list_)
+    monkeypatch.setattr(FakeClient, "list_all", list_all)
+    monkeypatch.setattr(FakeClient, "exists", exists)
+    monkeypatch.setattr(FakeClient, "count", count)
     monkeypatch.setattr(FakeClient, "get", get)
     monkeypatch.setattr(FakeClient, "write", write)
     monkeypatch.setattr(FakeClient, "scan", scan)

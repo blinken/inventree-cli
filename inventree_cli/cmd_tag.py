@@ -1,7 +1,7 @@
 """Tags. Adding only; removing one is a web UI matter."""
 
 from . import common, validate
-from .output import emit_json, table
+from .output import emit_json, no_change, printable, table
 
 
 def register(sub, flags):
@@ -26,6 +26,7 @@ def run(c, a):
 
 def list_(c, a):
     params = {}
+    validate.check_given("--search", a.search)
     if a.kind:
         params["model_type"] = common.KINDS[a.kind].model
     if a.search:
@@ -37,18 +38,18 @@ def list_(c, a):
 def show(c, a):
     _, url, label = common.lookup(c, a.kind, a.ref)
     # tags are only returned when asked for
-    tags = c.get(url, tags="true").get("tags") or []
+    tags = validate.check_tags_known(c.get(url, tags="true"), label)
     if a.json:
         return emit_json(tags)
-    print(f"{label}: {', '.join(tags) or 'no tags'}")
+    print(printable(f"{label}: {', '.join(tags) or 'no tags'}"))
 
 
 def add(c, a):
-    _, url, label = common.lookup(c, a.kind, a.ref)
+    _, url, label = common.lookup(c, a.kind, a.ref, write=True)
     record = c.get(url, tags="true")
     tags = validate.check_tag_add(record, label, a.tags)
     if tags is None:
-        print(f"no change: {label} already has {', '.join(a.tags)}")
+        no_change(f"{label} already has {', '.join(a.tags)}")
         return
     c.write("PATCH", url, {"tags": tags},
             target=f"{label}: add tag(s) {', '.join(tags[len(record['tags']):])}",

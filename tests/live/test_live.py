@@ -147,6 +147,18 @@ def test_adding_a_tag_keeps_the_others(server, cli, made):
     assert sorted(server.get(f"part/{pk}/", tags="true")["tags"]) == ["first", "second"]
 
 
+def test_a_field_named_with_clear_is_stored_empty(server, cli, made):
+    pk, part = made.item(1, expiry_date="2030-01-01", packaging="reel",
+                         link="https://acme.example/reel")["pk"], made.part["pk"]
+    cli("stock", "set", f"pk:{pk}", "--clear", "expiry", "--clear", "packaging", "--clear",
+        "link", "--apply")
+    item = server.get(f"stock/{pk}/")
+    assert (item["expiry_date"], item["packaging"], item["link"]) == (None, "", "")
+    cli("part", "set", f"pk:{part}", "--default-location", f"pk:{made.a['pk']}", "--apply")
+    cli("part", "set", f"pk:{part}", "--clear", "default-location", "--apply")
+    assert server.get(f"part/{part}/")["default_location"] is None
+
+
 def test_unchanged_notes_are_not_sent(cli, made):
     cli("part", "set-notes", made.name, "--notes", "live", "--apply")
     assert "no change" in cli("part", "set-notes", made.name, "--notes", "live", "--apply")
@@ -172,9 +184,18 @@ def test_goods_receipt(server, cli, made):
         "--apply")
     cli("po", "issue", ref, "--apply")
     line = server.get("order/po-line/", order=po["pk"], limit=10)["results"][0]["pk"]
-    cli("po", "receive", ref, "--line", line, "--quantity", 2, "--location", f"pk:{made.a['pk']}",
-        "--apply")
-    cli("po", "complete", ref, "--apply")
+    receipt = cli("po", "receive", ref, "--line", f"pk:{line}", "--quantity", 2, "--location",
+                  f"pk:{made.a['pk']}", "--apply")
+    # The receipt fills the only line, and the server then completes the
+    # order itself unless its setting says otherwise; `po complete` would be
+    # refused on an order that is Complete already.
+    auto = server.get("settings/global/PURCHASEORDER_AUTO_COMPLETE/")["value"]
+    if str(auto).lower() == "false":
+        cli("po", "complete", ref, "--apply")
+    else:
+        assert "so the server completes the order" in receipt
+        assert f"{ref} is now Complete" in receipt
+        assert "is already Complete, completed" in cli("po", "complete", ref, "--apply", code=1)
     assert server.get(f"order/po/{po['pk']}/")["status"] == 30
 
 

@@ -1,8 +1,9 @@
 """Run a command against canned server answers and see what it would send."""
 
+from pathlib import Path
 from unittest import mock
 
-from inventree_cli import api
+from inventree_cli import ApiError, api
 from inventree_cli.policy import Policy
 from inventree_cli.testing import FakeClient, refused, run
 
@@ -28,16 +29,32 @@ def refusal(*argv, data=None) -> str:
     return refused(FakeClient(**(data or {})), *argv)
 
 
+def lost(url):
+    """An answer that a proxy gives in place of the server's."""
+    def answer(**params):
+        raise ApiError(f"GET {url}: HTTP 502: Bad Gateway")
+    return answer
+
+
+def saves(url, destination, overwrite):
+    """The library's downloadFile, which says whether it saved a file."""
+    Path(destination).write_bytes(b"%PDF")
+    return True
+
+
 def applied(monkeypatch, *argv, data=None, answer=None, after=None):
     """Run a command with --apply against canned answers, which `after`
     replaces once a write is sent. `answer` is what the server says to
     each write: a value, or a function of the payload. The client returned
     holds each request as `sent`, a file as its bytes, and each log entry
-    as `logged`, less its time, user and command line."""
+    as `logged`, less what stands in every entry: its time, user, server,
+    API version, run, step, command line, where to look and outcome."""
     c = FakeClient(**(data or {}))
     c.apply, c.api, c.sent, c.logged = True, mock.Mock(), [], []
     monkeypatch.setattr(api, "append_log", lambda path, entry: c.logged.append(
-        {k: v for k, v in entry.items() if k not in ("time", "user", "argv")}))
+        {k: v for k, v in entry.items()
+         if k not in ("time", "user", "server", "api", "run", "step", "argv", "look_at",
+                      "outcome")}))
 
     def request(url, json, files, method, params):
         assert params == {"format": "json"}
@@ -47,7 +64,8 @@ def applied(monkeypatch, *argv, data=None, answer=None, after=None):
         return mock.Mock(**{"json.return_value": answer(json) if callable(answer) else answer})
 
     c.api.request.side_effect = request
-    c.api.get.side_effect = lambda url: c.data.get(url)
+    c.api.get.side_effect = c.data.get
+    c.api.downloadFile.side_effect = saves
     run(c, *argv, "--apply")
     return c
 

@@ -6,13 +6,13 @@ tested offline (tests/test_validate.py). The modules follow the nouns;
 every name is importable from here.
 """
 
-from .. import CliError
-from .build import *  # noqa: F401,F403
-from .common import *  # noqa: F401,F403
-from .company import *  # noqa: F401,F403
-from .parts import *  # noqa: F401,F403
-from .po import *  # noqa: F401,F403
-from .ro import *  # noqa: F401,F403
-from .so import *  # noqa: F401,F403
-from .stock import *  # noqa: F401,F403
-from .to import *  # noqa: F401,F403
+from .. import CliError  # noqa: F401 - importable from here, as the checks are
+from .build import *  # noqa: F403
+from .common import *  # noqa: F403
+from .company import *  # noqa: F403
+from .parts import *  # noqa: F403
+from .po import *  # noqa: F403
+from .ro import *  # noqa: F403
+from .so import *  # noqa: F403
+from .stock import *  # noqa: F403
+from .to import *  # noqa: F403

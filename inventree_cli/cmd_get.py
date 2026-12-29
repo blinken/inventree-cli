@@ -1,9 +1,7 @@
 """Read an endpoint that has no verb of its own."""
 
-import sys
-
 from . import validate
-from .output import emit_json
+from .output import emit_json, tell
 
 
 def register(sub, flags):
@@ -17,10 +15,11 @@ def register(sub, flags):
 def run(c, a):
     path = validate.check_read_path(a.path)
     params = validate.check_read_params(a.param)
+    validate.check_read_history(path, params)
     # without a limit the server returns every record
     params.setdefault("limit", a.limit)
     out = c.get(path, **params)
     if isinstance(out, dict) and len(out.get("results") or []) < (out.get("count") or 0):
-        print(f"warning: {out['count']} results, showing {len(out['results'])} "
-              "(raise --limit, or --param offset=N)", file=sys.stderr)
+        tell(f"warning: {out['count']} results, showing {len(out['results'])} "
+             "(raise --limit, or --param offset=N)")
     emit_json(out)
